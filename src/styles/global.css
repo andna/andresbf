@@ -792,7 +792,8 @@ body {
   pointer-events: auto;
 }
 
-.mobile-header-overlay {
+.mobile-header-overlay,
+.mobile-header-menu {
   display: none;
 }
 
@@ -1895,6 +1896,10 @@ html[data-theme="dark"] .content .experience-org-name {
     flex: 1 1 0;
     min-width: 0;
     text-align: center;
+    transition: --bevel-tl 0.35s ease, --bevel-tr 0.35s ease;
+  }
+
+  .portfolio-chrome.is-stuck .portfolio-tab {
     --bevel-tl: 0px;
     --bevel-tr: 0px;
   }
@@ -1933,11 +1938,11 @@ html[data-theme="dark"] .content .experience-org-name {
   .chrome {
     top: 0;
     bottom: auto;
-    left: auto;
-    right: 0;
+    left: 0;
+    right: auto;
     z-index: 22;
     width: 50%;
-    align-items: flex-end;
+    align-items: flex-start;
     transform: none;
     padding: 0.75rem 1.25rem 0.35rem;
     background: transparent;
@@ -1946,8 +1951,20 @@ html[data-theme="dark"] .content .experience-org-name {
 
   .chrome-bar {
     flex-direction: row;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    justify-content: flex-start;
     align-items: center;
+  }
+
+  /* The theme toggle sits on its own line under the social links. */
+  .chrome-bar::before {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .chrome-bar .theme-toggle-button {
+    order: 2;
   }
 
   .mobile-header-logo {
@@ -1956,14 +1973,15 @@ html[data-theme="dark"] .content .experience-org-name {
     container-type: size;
     position: fixed;
     z-index: 23;
-    top: calc(0.5rem * (1 - var(--mobile-header-t, 0)) + 1rem * var(--mobile-header-t, 0));
-    left: calc(0.5rem * (1 - var(--mobile-header-t, 0)) + 1rem * var(--mobile-header-t, 0));
-    width: calc(1.75rem + (var(--mobile-header-compact, 4.75rem) - 2rem - 1.75rem) * var(--mobile-header-t, 0));
-    height: calc(1.75rem + (var(--mobile-header-compact, 4.75rem) - 2rem - 1.75rem) * var(--mobile-header-t, 0));
+    /* Pinned by its top-right corner, just left of the hamburger's spot (the hamburger is
+       hidden in the hero but keeps its space): it only shrinks from the hero size to the
+       compact header size. */
+    --logo-size: calc(4.5rem + (var(--mobile-header-compact, 4.75rem) - 2rem - 4.5rem) * var(--mobile-header-t, 0));
+    top: 1rem;
+    right: 2.25rem;
+    width: var(--logo-size);
+    height: var(--logo-size);
     pointer-events: none;
-    background-color: var(--accent-color);
-    -webkit-mask: url("/logo-a.svg") center / contain no-repeat;
-    mask: url("/logo-a.svg") center / contain no-repeat;
   }
 
   .mobile-header-logo-label {
@@ -1974,7 +1992,10 @@ html[data-theme="dark"] .content .experience-org-name {
     font-family: "Turret Road", system-ui, sans-serif;
     line-height: 1;
     text-align: center;
+    position: relative;
     color: var(--bg-color);
+    -webkit-text-stroke: 2px var(--accent-color);
+    paint-order: stroke fill;
     transform: rotate(-45deg);
   }
 
@@ -1996,28 +2017,20 @@ html[data-theme="dark"] .content .experience-org-name {
     white-space: nowrap;
   }
 
+  /* The current section's icon, under the label. */
   .mobile-header-logo-mark {
-    display: none;
-    width: 46%;
-    height: 46%;
-    background-color: var(--bg-color);
-    -webkit-mask: url("/logo-a.svg") center / contain no-repeat;
-    mask: url("/logo-a.svg") center / contain no-repeat;
-  }
-
-  .mobile-header-logo.is-contact .mobile-header-logo-label {
-    display: none;
-  }
-
-  .mobile-header-logo.is-contact .mobile-header-logo-mark {
-    display: block;
+    position: absolute;
+    inset: 0;
+    background-color: var(--accent-color);
+    -webkit-mask: var(--section-icon, url("/logo-a.svg")) center / contain no-repeat;
+    mask: var(--section-icon, url("/logo-a.svg")) center / contain no-repeat;
   }
 
   .header-hero {
     position: fixed;
     top: 0;
-    left: 0;
-    right: auto;
+    left: auto;
+    right: 0;
     width: 50%;
     z-index: 21;
     box-sizing: border-box;
@@ -2094,6 +2107,71 @@ html[data-theme="dark"] .content .experience-org-name {
     pointer-events: auto;
   }
 
+  /* Hamburger at the right edge of the compact header; it fades in as the header compacts.
+     The middle bar is the background, the outer bars are ::before / ::after, so opening
+     the menu can morph the three bars into a close X in place. */
+  .mobile-header-menu {
+    display: block;
+    position: fixed;
+    z-index: 23;
+    top: calc(var(--mobile-header-compact, 4.75rem) / 2);
+    /* Bars end 0.35rem past the right edge, so they read as coming out of it. */
+    right: calc(-0.35rem - (2.25rem - 1.4rem) / 2);
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 0;
+    background: linear-gradient(var(--accent-color) 0 0) center / 1.4rem 2px no-repeat;
+    opacity: var(--mobile-header-t, 0);
+    transform: translateY(-50%);
+    cursor: pointer;
+    pointer-events: none;
+    transition: background-size 0.3s ease, transform 0.3s ease;
+  }
+
+  .mobile-header-menu::before,
+  .mobile-header-menu::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 1.4rem;
+    height: 2px;
+    margin: -1px 0 0 -0.7rem;
+    background: var(--accent-color);
+    transition: transform 0.3s ease;
+  }
+
+  .mobile-header-menu::before {
+    transform: translateY(-0.45rem);
+  }
+
+  .mobile-header-menu::after {
+    transform: translateY(0.45rem);
+  }
+
+  html[data-mobile-header="scrolled"] .mobile-header-menu,
+  html[data-mobile-header="menu"] .mobile-header-menu {
+    pointer-events: auto;
+  }
+
+  /* Menu open (only reachable when scrolled): the header expands, so keep the button
+     visible and turn it into the close X. */
+  html[data-mobile-header="menu"] .mobile-header-menu {
+    background-size: 0 2px;
+    opacity: 1;
+    /* Slide in off the edge and shrink a little so the X keeps a gap on the right. */
+    transform: translate(-0.8rem, -50%) scale(0.75);
+  }
+
+  html[data-mobile-header="menu"] .mobile-header-menu::before {
+    transform: rotate(45deg);
+  }
+
+  html[data-mobile-header="menu"] .mobile-header-menu::after {
+    transform: rotate(-45deg);
+  }
+
   html[data-mobile-header="menu"] .mobile-header-overlay {
     display: block;
     position: fixed;
@@ -2103,6 +2181,8 @@ html[data-theme="dark"] .content .experience-org-name {
     padding: 0;
     background: rgb(0 0 0 / 0.3);
     cursor: pointer;
+    /* Drags on the dimmed page don't scroll it while the menu is open. */
+    touch-action: none;
   }
 }
 

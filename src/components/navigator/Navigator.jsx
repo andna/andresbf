@@ -9,6 +9,28 @@ import Lenis from 'lenis'
 import 'lenis/dist/lenis.css'
 import { mobileHelixLabel, mobileLogoLabel } from '../../data/sections.js'
 
+// While the mobile menu is open the page must not scroll, but the scrollbar stays visible
+// (overflow: hidden would remove it). Scroll input is cancelled instead, and a drag on the
+// scrollbar itself is undone by holding the window at the position it had on open.
+const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+let menuLockY = null
+const blockScroll = (event) => {
+  if (event.type === 'keydown' && !scrollKeys.has(event.key)) return
+  event.preventDefault()
+}
+const holdScroll = () => {
+  if (menuLockY != null && window.scrollY !== menuLockY) window.scrollTo(0, menuLockY)
+}
+const setMenuScrollLock = (locked) => {
+  if (locked === (menuLockY != null)) return
+  const method = locked ? 'addEventListener' : 'removeEventListener'
+  menuLockY = locked ? window.scrollY : null
+  window[method]('wheel', blockScroll, { passive: false })
+  window[method]('touchmove', blockScroll, { passive: false })
+  window[method]('keydown', blockScroll)
+  window[method]('scroll', holdScroll)
+}
+
 const valueSkewDesktop = -0.67
 const valueSkewMobile = -1.3
 const planesPerCycleDesktop = 6
@@ -224,7 +246,6 @@ export default function Navigator({ sections }) {
   const mobileHeaderRafRef = useRef(0)
   const mobileFontRef = useRef(0)
   const mobileViewRef = useRef(0)
-  const mobileScrollbarRef = useRef(0)
   const mobileNudgeRef = useRef(Number.NaN)
   const mobileSpanRef = useRef(Number.NaN)
   const mobileFitTimerRef = useRef(0)
@@ -333,7 +354,7 @@ export default function Navigator({ sections }) {
     const root = document.documentElement
     if (!isMobile) {
       if (root.dataset.mobileHeader) delete root.dataset.mobileHeader
-      document.body.style.removeProperty('overflow')
+      setMenuScrollLock(false)
       mobileHeaderRef.current = 'origin'
       return
     }
@@ -352,19 +373,22 @@ export default function Navigator({ sections }) {
         circle.removeAttribute('aria-label')
       }
     }
+    const menuButton = document.querySelector('.mobile-header-menu')
+    if (menuButton instanceof HTMLElement) {
+      menuButton.setAttribute('aria-expanded', mode === 'menu' ? 'true' : 'false')
+      menuButton.setAttribute('aria-label', mode === 'menu' ? 'Close menu' : 'Open menu')
+    }
     if (mode === 'menu') {
       if (mobileHeaderRafRef.current) {
         cancelAnimationFrame(mobileHeaderRafRef.current)
         mobileHeaderRafRef.current = 0
       }
-      document.body.style.overflow = 'hidden'
-      root.style.setProperty('--mobile-header-t', '0')
-      mobileHeaderTRef.current = 0
-      if (expandedHeaderRef.current > 0) {
-        root.style.setProperty('--mobile-header-bg', `${expandedHeaderRef.current}px`)
-      }
+      setMenuScrollLock(true)
+      // Ease the header open, the same tween closing uses (stepMobileHeader runs it).
+      mobileHeaderTargetRef.current = 0
+      mobileHeaderRafRef.current = requestAnimationFrame(() => stepMobileHeaderRef.current())
     } else {
-      document.body.style.removeProperty('overflow')
+      setMenuScrollLock(false)
     }
     requestAnimationFrame(() => syncHeaderHeightRef.current())
   }
@@ -372,8 +396,9 @@ export default function Navigator({ sections }) {
   const stepMobileHeaderRef = useRef(() => {})
   stepMobileHeaderRef.current = () => {
     mobileHeaderRafRef.current = 0
-    if (!isMobile || mobileHeaderRef.current === 'menu') return
-    const target = mobileHeaderTargetRef.current
+    if (!isMobile) return
+    const menu = mobileHeaderRef.current === 'menu'
+    const target = menu ? 0 : mobileHeaderTargetRef.current
     const current = mobileHeaderTRef.current
     const next = Math.abs(target - current) < 0.004 ? target : current + (target - current) * 0.2
     mobileHeaderTRef.current = next
@@ -384,7 +409,7 @@ export default function Navigator({ sections }) {
     if (start > 0 && end > 0) {
       root.style.setProperty('--mobile-header-bg', `${start + (end - start) * next}px`)
     }
-    setMobileHeaderMode(next <= 0.001 ? 'origin' : next >= 0.999 ? 'scrolled' : 'tween')
+    if (!menu) setMobileHeaderMode(next <= 0.001 ? 'origin' : next >= 0.999 ? 'scrolled' : 'tween')
     if (next !== target) mobileHeaderRafRef.current = requestAnimationFrame(() => stepMobileHeaderRef.current())
   }
 
@@ -813,7 +838,7 @@ export default function Navigator({ sections }) {
       root.style.removeProperty('--mobile-art-h')
       root.style.removeProperty('--chrome-item-rot')
       delete root.dataset.mobileHeader
-      document.body.style.removeProperty('overflow')
+      setMenuScrollLock(false)
       mobileHeaderRef.current = 'origin'
       if (stage instanceof HTMLElement) {
         stage.style.removeProperty('transform')
@@ -847,9 +872,8 @@ export default function Navigator({ sections }) {
       const circleEl = document.querySelector('.header-circle')
       const art = document.querySelector('.header-parallax')
       const circleH = circleEl instanceof HTMLElement ? circleEl.offsetHeight : 0
-      const mode = mobileHeaderRef.current
       const t = mobileHeaderTRef.current
-      if (mode === 'origin' || mode === 'menu' || t <= 0) {
+      if (t <= 0.001) {
         const rowH = Math.max(chromeH, heroH)
         expandedRowRef.current = rowH
         expandedHeaderRef.current = rowH + helixH
@@ -866,14 +890,10 @@ export default function Navigator({ sections }) {
       }
       compactHeaderRef.current = circleH + 2
       root.style.setProperty('--mobile-header-compact', `${compactHeaderRef.current}px`)
-      if (mode === 'menu' && expandedHeaderRef.current > 0) {
-        root.style.setProperty('--mobile-header-bg', `${expandedHeaderRef.current}px`)
-      } else {
-        const start = expandedHeaderRef.current
-        const end = compactHeaderRef.current
-        const bg = start > 0 && end > 0 ? start + (end - start) * t : start || end
-        root.style.setProperty('--mobile-header-bg', `${bg}px`)
-      }
+      const start = expandedHeaderRef.current
+      const end = compactHeaderRef.current
+      const bg = start > 0 && end > 0 ? start + (end - start) * t : start || end
+      root.style.setProperty('--mobile-header-bg', `${bg}px`)
       root.style.setProperty('--mobile-chrome-h', `${chromeH}px`)
       if (stage instanceof HTMLElement && expandedHeaderRef.current > 0 && compactHeaderRef.current > 0) {
         const extra = Math.max(0, Math.round(expandedHeaderRef.current - compactHeaderRef.current))
@@ -888,13 +908,14 @@ export default function Navigator({ sections }) {
     if (hero instanceof HTMLElement) ro.observe(hero)
     if (helix instanceof HTMLElement) ro.observe(helix)
     const circle = document.querySelector('.header-circle')
+    const menuButton = document.querySelector('.mobile-header-menu')
     const overlay = document.querySelector('.mobile-header-overlay')
     const onCircle = (event) => {
       if (mobileHeaderRef.current === 'origin' || mobileHeaderRef.current === 'tween') return
       event.preventDefault()
       if (mobileHeaderRef.current === 'menu') {
         mobileHeaderRef.current = 'origin'
-        document.body.style.removeProperty('overflow')
+        setMenuScrollLock(false)
         applyMobileHeaderPoseRef.current(window.scrollY)
       } else {
         setMobileHeaderMode('menu')
@@ -903,10 +924,11 @@ export default function Navigator({ sections }) {
     const onOverlay = () => {
       if (mobileHeaderRef.current !== 'menu') return
       mobileHeaderRef.current = 'origin'
-      document.body.style.removeProperty('overflow')
+      setMenuScrollLock(false)
       applyMobileHeaderPoseRef.current(window.scrollY)
     }
     if (circle instanceof HTMLElement) circle.addEventListener('click', onCircle)
+    if (menuButton instanceof HTMLElement) menuButton.addEventListener('click', onCircle)
     if (overlay instanceof HTMLElement) overlay.addEventListener('click', onOverlay)
     return () => {
       if (mobileHeaderRafRef.current) {
@@ -916,6 +938,7 @@ export default function Navigator({ sections }) {
       ro.disconnect()
       syncHeaderHeightRef.current = () => {}
       if (circle instanceof HTMLElement) circle.removeEventListener('click', onCircle)
+      if (menuButton instanceof HTMLElement) menuButton.removeEventListener('click', onCircle)
       if (overlay instanceof HTMLElement) overlay.removeEventListener('click', onOverlay)
       clearModeStyles()
     }
@@ -1091,7 +1114,7 @@ export default function Navigator({ sections }) {
     const section = helixSections[selectedIndex]
     label.textContent = mobileLogoLabel(section)
     kicker.textContent = ''
-    logo.classList.toggle('is-contact', section?.title === 'Contact')
+    if (section?.icon) logo.style.setProperty('--section-icon', `url("${section.icon}")`)
   }, [selectedIndex, helixSections])
 
   useEffect(() => {
@@ -1452,7 +1475,6 @@ export default function Navigator({ sections }) {
     const vw = window.innerWidth
     if (vw !== mobileViewRef.current) {
       mobileViewRef.current = vw
-      mobileScrollbarRef.current = Math.max(0, vw - document.documentElement.clientWidth)
       mobileFontRef.current = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
     }
     const font = mobileFontRef.current || 16
@@ -1469,9 +1491,16 @@ export default function Navigator({ sections }) {
     const tipInset = 0.7 * font * 2 / 12
     const desiredRight = vw - pad - tipInset - gap
     const maxWidth = Math.max(1, desiredRight - reserved - gap)
-    const headerRight = vw - mobileScrollbarRef.current - 0.75 * font
+    // The compact header puts the helix on the left, then the section icon and the
+    // hamburger on the right. The helix may run up to iconGap short of the icon, whose
+    // left edge mirrors .mobile-header-logo's `left` at t = 1.
+    const headerLeft = 0.75 * font
+    const iconGap = 2 * font
+    const logoSize = 4.5 * font + (compact - 6.5 * font) * t
+    const headerWidth = Math.max(1, vw - 2.25 * font - logoSize - iconGap - headerLeft)
+    const targetWidth = maxWidth * 1.25 + (headerWidth - maxWidth * 1.25) * t
     const heroNudge = vw / 2 - (bounds.left + bounds.right) / 2
-    const headerNudge = headerRight - bounds.right
+    const headerNudge = headerLeft - bounds.left
     const nudge = heroNudge + (headerNudge - heroNudge) * t
     if (nudge !== mobileNudgeRef.current) {
       mobileNudgeRef.current = nudge
@@ -1479,7 +1508,7 @@ export default function Navigator({ sections }) {
     }
     const fit = mobileFitRef.current
     const full = bounds.width / fit
-    const next = Math.min(1.25, (maxWidth * 1.25) / full)
+    const next = Math.min(1.25, targetWidth / full)
     if (Math.abs(next - fit) > 0.004) {
       mobileFitRef.current = next
       const fitted = helixMobile.scale * next

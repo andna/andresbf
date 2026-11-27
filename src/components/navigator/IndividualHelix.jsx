@@ -579,13 +579,15 @@ export default function IndividualHelix({
     // is applied per frame as a UV transform (see setBackTextUv), so it isn't a dependency.
     const skew = { front: textFront }
     const markScale = cap ? capIconScale : 1
+    // The mobile header helix is too small for the marks to read, so it shows none.
+    const showMark = showLabel && !isMobile
     const paint = (logo) => {
       if (cancelled) return
       const drawBoth = (front, back, glow) => {
-        drawMark(front.image, logo, false, showLabel, skew, markScale, glow)
+        drawMark(front.image, logo, false, showMark, skew, markScale, glow)
         const backCtx = back.image.getContext('2d')
         backCtx.setTransform(-1, 0, 0, 1, back.image.width, 0)
-        drawMark(back.image, logo, true, showLabel, skew, markScale, glow)
+        drawMark(back.image, logo, true, showMark, skew, markScale, glow)
         backCtx.setTransform(1, 0, 0, 1, 0, 0)
         front.needsUpdate = true
         back.needsUpdate = true
@@ -602,7 +604,7 @@ export default function IndividualHelix({
     // on purpose: it changes when the pose reaches the hero/rest ends, and depending on
     // it repainted all ~20 label textures on the last frame of those click animations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [texture, backTexture, glowTexture, backGlowTexture, showLabel, textFront?.rot, textFront?.skewX, textFront?.skewY, cap, icon])
+  }, [texture, backTexture, glowTexture, backGlowTexture, showLabel, textFront?.rot, textFront?.skewX, textFront?.skewY, cap, icon, isMobile])
 
   useEffect(() => () => {
     texture.dispose()
