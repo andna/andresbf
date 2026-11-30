@@ -13,8 +13,11 @@ import * as THREE from 'three'
 // a couple of corners keep a small damaged spot that moves on every few seconds.
 // Also, while moving: bands of rows tear across the whole helix and it leaves a fading
 // trail of its earlier frames (phosphor); at rest a couple of rows sit a pixel off.
-// Colors stay premultiplied and linear through the targets; the pass to the screen
-// un-premultiplies, converts to the canvas's color space and premultiplies again.
+// The scene is always drawn straight to the screen, exactly as without the effect. Only
+// when something shows (a tear, a trail, damage) is that finished frame copied into a
+// texture and redrawn with the changes, values untouched, so turning the effect on and off
+// can't change any other pixel. (Drawing the scene into a linear target instead blended
+// see-through rugs and wireframes differently, and they flickered as tears came and went.)
 // Corners are the objects IndividualHelix tags with userData.bleedCorner.
 // Like GlitchFx: ?fx=0 in the URL renders the helix plainly, and reduced motion keeps
 // only the still damage.
@@ -29,6 +32,8 @@ const MAX_BLOBS = 400
 const DAMAGE_SCALE = 0.25
 // TEMP: false skips the corner / edge damage (smear, blocks, split) to compare without it.
 const CORNER_DAMAGE = false
+// The phosphor trail only shows for fast turns (a section change), not the slow idle spin.
+const GHOST_LEVEL = 0.3
 const fxOff = typeof location !== 'undefined' && new URLSearchParams(location.search).get('fx') === '0'
 const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -41,7 +46,7 @@ const vertexShader = /* glsl */ `
 `
 
 const displayShader = /* glsl */ `
-  uniform sampler2D tScene;
+  uniform sampler2D tFrame;
   uniform sampler2D tPrev;
   uniform sampler2D tDamage;
   uniform vec2 resolution;
@@ -57,7 +62,7 @@ const displayShader = /* glsl */ `
 
   float hash(float n) { return fract(sin(n) * 43758.5453123); }
 
-  vec4 sampleAt(vec2 cssPx) { return texture2D(tScene, cssPx * dpr / resolution); }
+  vec4 sampleAt(vec2 cssPx) { return texture2D(tFrame, cssPx * dpr / resolution); }
 
   void main() {
     vec2 px = vUv * resolution / dpr;
@@ -111,20 +116,17 @@ const displayShader = /* glsl */ `
     // (premultiplied, so max is fine).
     vec4 ghost = texture2D(tPrev, vUv) * decay * ghostStrength;
     gl_FragColor = max(current, ghost);
-    gl_FragColor = vec4(gl_FragColor.a > 0.0 ? gl_FragColor.rgb / gl_FragColor.a : vec3(0.0), gl_FragColor.a);
-    #include <colorspace_fragment>
-    gl_FragColor.rgb *= gl_FragColor.a;
   }
 `
 
 // The phosphor history: the clean frame, or the faded history where that's brighter.
 const historyShader = /* glsl */ `
-  uniform sampler2D tScene;
+  uniform sampler2D tFrame;
   uniform sampler2D tPrev;
   uniform float decay;
   varying vec2 vUv;
   void main() {
-    gl_FragColor = max(texture2D(tScene, vUv), texture2D(tPrev, vUv) * decay);
+    gl_FragColor = max(texture2D(tFrame, vUv), texture2D(tPrev, vUv) * decay);
   }
 `
 
@@ -178,10 +180,9 @@ export default function CrtPass({ pivotRef }) {
   }), [])
 
   const targets = useMemo(() => {
-    const samples = gl.getContextAttributes()?.antialias ? 4 : 0
-    const history = { type: THREE.HalfFloatType, depthBuffer: false }
+    // Same 8-bit, screen-encoded values as the frame they copy.
+    const history = { depthBuffer: false }
     return {
-      scene: new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples }),
       read: new THREE.WebGLRenderTarget(1, 1, history),
       write: new THREE.WebGLRenderTarget(1, 1, history),
       damage: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }),
@@ -197,7 +198,7 @@ export default function CrtPass({ pivotRef }) {
       ...shared,
       fragmentShader: displayShader,
       uniforms: {
-        tScene: { value: null },
+        tFrame: { value: null },
         tPrev: { value: null },
         tDamage: { value: null },
         resolution: { value: new THREE.Vector2(1, 1) },
@@ -214,7 +215,7 @@ export default function CrtPass({ pivotRef }) {
     const history = new THREE.ShaderMaterial({
       ...shared,
       fragmentShader: historyShader,
-      uniforms: { tScene: { value: null }, tPrev: { value: null }, decay: { value: 0 } },
+      uniforms: { tFrame: { value: null }, tPrev: { value: null }, decay: { value: 0 } },
     })
     const mesh = new THREE.Mesh(geometry, display)
     mesh.frustumCulled = false
@@ -244,6 +245,7 @@ export default function CrtPass({ pivotRef }) {
 
   useEffect(() => () => {
     for (const t of Object.values(targets)) t.dispose()
+    run.current.frameTex?.dispose()
     pass.geometry.dispose()
     pass.display.dispose()
     pass.history.dispose()
@@ -264,12 +266,14 @@ export default function CrtPass({ pivotRef }) {
     const size = gl.getDrawingBufferSize(tmp.size)
     if (!size.equals(r.size)) {
       r.size.copy(size)
-      targets.scene.setSize(size.x, size.y)
+      // The finished frame is copied here when something needs to redraw it.
+      r.frameTex?.dispose()
+      r.frameTex = new THREE.FramebufferTexture(size.x, size.y)
       targets.read.setSize(size.x, size.y)
       targets.write.setSize(size.x, size.y)
       targets.damage.setSize(Math.max(1, Math.round(size.x * DAMAGE_SCALE)), Math.max(1, Math.round(size.y * DAMAGE_SCALE)))
-      // Fresh history: nothing to ghost from yet.
-      for (const t of [targets.read, targets.write]) {
+      // Fresh history (nothing to ghost from yet) and an empty damage map.
+      for (const t of [targets.read, targets.write, targets.damage]) {
         gl.setRenderTarget(t)
         gl.setClearColor(0x000000, 0)
         gl.clear()
@@ -301,110 +305,88 @@ export default function CrtPass({ pivotRef }) {
     }
 
     r.frame += 1
-    if (r.frame % 30 === 1 || !r.corners.length) {
-      r.corners = []
-      scene.traverse((o) => {
-        if (o.userData.bleedCorner && visibleInTree(o)) r.corners.push(o)
-      })
-    }
+    let count = 0
+    if (CORNER_DAMAGE) {
+      if (r.frame % 30 === 1 || !r.corners.length) {
+        r.corners = []
+        scene.traverse((o) => {
+          if (o.userData.bleedCorner && visibleInTree(o)) r.corners.push(o)
+        })
+      }
 
-    // Damage blobs: re-rolled every few frames while moving (it keeps failing differently),
-    // every few seconds at rest.
-    const reroll = level > 0 ? r.frame % 3 === 1 : now > r.stillUntil
-    if (reroll && r.corners.length) {
-      r.blobs = []
-      if (level > 0) {
-        r.stillUntil = 0
-        // Each rug's corners, ordered around its center on screen, to walk its edges.
-        const rugs = new Map()
-        for (const corner of r.corners) {
-          const rug = corner.parent
-          if (!rug) continue
-          if (!rugs.has(rug)) rugs.set(rug, [])
-          corner.getWorldPosition(tmp.pos)
-          rugs.get(rug).push({ corner, x: tmp.pos.dot(tmp.right), y: tmp.pos.dot(tmp.up) })
-        }
-        const chance = 0.1 + 0.35 * level
-        const radius = 9 + 24 * level
-        // weight: 1 at a corner, fading to 0 at the middle of an edge.
-        const add = (a, b, t, weight) => {
-          if (r.blobs.length >= MAX_BLOBS || Math.random() > chance * weight) return
-          r.blobs.push({ a, b, t, radius: radius * (0.45 + 0.55 * weight) * (0.7 + 0.6 * Math.random()), strength: weight * (0.6 + 0.4 * Math.random()) })
-        }
-        for (const ring of rugs.values()) {
-          const cx = ring.reduce((sum, c) => sum + c.x, 0) / ring.length
-          const cy = ring.reduce((sum, c) => sum + c.y, 0) / ring.length
-          ring.sort((p, q) => Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx))
-          for (let c = 0; c < ring.length; c += 1) {
-            const a = ring[c].corner
-            const b = ring[(c + 1) % ring.length].corner
-            add(a, a, 0, 1)
-            if (a === b) continue
-            for (let k = 0; k < EDGE_SAMPLES; k += 1) {
-              const t = (k + Math.random()) / EDGE_SAMPLES
-              add(a, b, t, Math.abs(2 * t - 1) ** 3)
+      // Damage blobs: re-rolled every few frames while moving (it keeps failing differently),
+      // every few seconds at rest.
+      const reroll = level > 0 ? r.frame % 3 === 1 : now > r.stillUntil
+      if (reroll && r.corners.length) {
+        r.blobs = []
+        if (level > 0) {
+          r.stillUntil = 0
+          // Each rug's corners, ordered around its center on screen, to walk its edges.
+          const rugs = new Map()
+          for (const corner of r.corners) {
+            const rug = corner.parent
+            if (!rug) continue
+            if (!rugs.has(rug)) rugs.set(rug, [])
+            corner.getWorldPosition(tmp.pos)
+            rugs.get(rug).push({ corner, x: tmp.pos.dot(tmp.right), y: tmp.pos.dot(tmp.up) })
+          }
+          const chance = 0.1 + 0.35 * level
+          const radius = 9 + 24 * level
+          // weight: 1 at a corner, fading to 0 at the middle of an edge.
+          const add = (a, b, t, weight) => {
+            if (r.blobs.length >= MAX_BLOBS || Math.random() > chance * weight) return
+            r.blobs.push({ a, b, t, radius: radius * (0.45 + 0.55 * weight) * (0.7 + 0.6 * Math.random()), strength: weight * (0.6 + 0.4 * Math.random()) })
+          }
+          for (const ring of rugs.values()) {
+            const cx = ring.reduce((sum, c) => sum + c.x, 0) / ring.length
+            const cy = ring.reduce((sum, c) => sum + c.y, 0) / ring.length
+            ring.sort((p, q) => Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx))
+            for (let c = 0; c < ring.length; c += 1) {
+              const a = ring[c].corner
+              const b = ring[(c + 1) % ring.length].corner
+              add(a, a, 0, 1)
+              if (a === b) continue
+              for (let k = 0; k < EDGE_SAMPLES; k += 1) {
+                const t = (k + Math.random()) / EDGE_SAMPLES
+                add(a, b, t, Math.abs(2 * t - 1) ** 3)
+              }
             }
           }
-        }
-      } else {
-        // At rest: one to three small damaged spots on random corners.
-        r.stillSeed = Math.random() * 1000
-        r.stillUntil = now + 1800 + Math.random() * 3200
-        const picks = 1 + Math.floor(Math.random() * 3)
-        for (let n = 0; n < picks; n += 1) {
-          const corner = r.corners[Math.floor(Math.random() * r.corners.length)]
-          r.blobs.push({ a: corner, b: corner, t: 0, radius: 10 + Math.random() * 8, strength: 0.7 })
+        } else {
+          // At rest: one to three small damaged spots on random corners.
+          r.stillSeed = Math.random() * 1000
+          r.stillUntil = now + 1800 + Math.random() * 3200
+          const picks = 1 + Math.floor(Math.random() * 3)
+          for (let n = 0; n < picks; n += 1) {
+            const corner = r.corners[Math.floor(Math.random() * r.corners.length)]
+            r.blobs.push({ a: corner, b: corner, t: 0, radius: 10 + Math.random() * 8, strength: 0.7 })
+          }
         }
       }
+
+      // Place the blobs (corners move every frame), facing the camera, sized in px.
+      const blobs = pass.blobs
+      for (const blob of r.blobs) {
+        blob.a.getWorldPosition(tmp.pos)
+        if (blob.b !== blob.a) tmp.pos.lerp(blob.b.getWorldPosition(tmp.other), blob.t)
+        const d = blob.radius * 2 * px
+        tmp.scale.set(d, d, 1)
+        tmp.matrix.compose(tmp.pos, tmp.camQuat, tmp.scale)
+        blobs.setMatrixAt(count, tmp.matrix)
+        blobs.setColorAt(count, tmp.color.setScalar(blob.strength))
+        count += 1
+      }
+      blobs.count = count
+      blobs.instanceMatrix.needsUpdate = true
+      if (blobs.instanceColor) blobs.instanceColor.needsUpdate = true
+
+      gl.setClearColor(0x000000, 0)
+      gl.setRenderTarget(targets.damage)
+      gl.clear()
+      if (count) gl.render(pass.damageScene, camera)
     }
 
-    // Place the blobs (corners move every frame), facing the camera, sized in px.
-    const blobs = pass.blobs
-    let count = 0
-    for (const blob of r.blobs) {
-      blob.a.getWorldPosition(tmp.pos)
-      if (blob.b !== blob.a) tmp.pos.lerp(blob.b.getWorldPosition(tmp.other), blob.t)
-      const d = blob.radius * 2 * px
-      tmp.scale.set(d, d, 1)
-      tmp.matrix.compose(tmp.pos, tmp.camQuat, tmp.scale)
-      blobs.setMatrixAt(count, tmp.matrix)
-      blobs.setColorAt(count, tmp.color.setScalar(blob.strength))
-      count += 1
-    }
-    blobs.count = count
-    blobs.instanceMatrix.needsUpdate = true
-    if (blobs.instanceColor) blobs.instanceColor.needsUpdate = true
-
-    gl.setClearColor(0x000000, 0)
-    gl.setRenderTarget(targets.damage)
-    gl.clear()
-    if (count && CORNER_DAMAGE) gl.render(pass.damageScene, camera)
-
-    gl.setRenderTarget(targets.scene)
-    gl.clear()
-    gl.render(scene, camera)
-
-    // Ghost only while moving; per-frame decay scaled to the frame time.
-    const decay = level > 0 ? (0.55 + 0.33 * level) ** (delta * 60) : 0
-
-    // History: clean frame over the faded history.
-    const h = pass.history.uniforms
-    h.tScene.value = targets.scene.texture
-    h.tPrev.value = targets.read.texture
-    h.decay.value = decay
-    pass.mesh.material = pass.history
-    gl.setRenderTarget(targets.write)
-    gl.render(pass.quadScene, pass.quadCamera)
-
-    // Screen: the damaged current frame over the dimmer trail.
     const u = pass.display.uniforms
-    u.tScene.value = targets.scene.texture
-    u.tPrev.value = targets.read.texture
-    u.tDamage.value = targets.damage.texture
-    u.resolution.value.copy(size)
-    u.dpr.value = gl.getPixelRatio()
-    u.level.value = level
-    u.axisAngle.value = r.axisAngle
     // Tears come and go: each pattern (or clean gap, about half the time) holds a moment.
     if (level === 0) {
       u.tearOn.value = 0
@@ -413,15 +395,57 @@ export default function CrtPass({ pivotRef }) {
       u.tearOn.value = Math.random() < 0.45 ? 1 : 0
       r.tearUntil = now + 250 + Math.random() * 450
     }
+    // Ghost only for fast turns; per-frame decay scaled to the frame time.
+    const decay = level > GHOST_LEVEL ? (0.55 + 0.33 * level) ** (delta * 60) : 0
+
+    // The scene always goes straight to the screen. Nothing to show (no tear, no trail, no
+    // damage, most frames, idle spin included): that's it.
+    gl.setClearColor(0x000000, 0)
+    gl.setRenderTarget(null)
+    gl.render(scene, camera)
+    if (!count && !decay && !(level > 0 && u.tearOn.value)) {
+      r.ghosting = false
+      return
+    }
+    if (!r.frameTex) r.frameTex = new THREE.FramebufferTexture(size.x, size.y)
+    gl.copyFramebufferToTexture(r.frameTex)
+    // A trail starting up must not pick up an old frame left in the history.
+    if (decay && !r.ghosting) {
+      gl.setRenderTarget(targets.read)
+      gl.clear()
+    }
+    r.ghosting = !!decay
+
+    // History (clean frame over the faded history): only needed while there's a trail.
+    if (decay) {
+      const h = pass.history.uniforms
+      h.tFrame.value = r.frameTex
+      h.tPrev.value = targets.read.texture
+      h.decay.value = decay
+      pass.mesh.material = pass.history
+      gl.setRenderTarget(targets.write)
+      gl.render(pass.quadScene, pass.quadCamera)
+    }
+
+    // Screen: the damaged current frame over the dimmer trail.
+    u.tFrame.value = r.frameTex
+    u.tPrev.value = targets.read.texture
+    u.tDamage.value = targets.damage.texture
+    u.resolution.value.copy(size)
+    u.dpr.value = gl.getPixelRatio()
+    u.level.value = level
+    u.axisAngle.value = r.axisAngle
     u.stillSeed.value = r.stillSeed
     u.decay.value = decay
     pass.mesh.material = pass.display
     gl.setRenderTarget(null)
     gl.render(pass.quadScene, pass.quadCamera)
 
-    const swap = targets.read
-    targets.read = targets.write
-    targets.write = swap
+    if (decay) {
+      const swap = targets.read
+      targets.read = targets.write
+      targets.write = swap
+    }
   }, 1)
 
   return null

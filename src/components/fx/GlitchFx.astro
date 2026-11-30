@@ -125,6 +125,7 @@
     const fullSpeed = 6
     let canvas: Element | null = null
     let level = 0
+    let shownSplit = 0
 
     const tick = () => {
       requestAnimationFrame(tick)
@@ -136,14 +137,18 @@
       // phosphor that takes a moment to recover).
       const target = Math.min(1, Math.sqrt(speed / fullSpeed))
       level += (target - level) * (target > level ? 0.5 : 0.12)
-      if (level < 0.03) {
-        level = 0
-        canvas.classList.remove('fx-bleeding')
-        return
+      if (level < 0.03) level = 0
+      // The slow idle spin keeps the still filter. Above that, the split widens in 0.5 px
+      // steps and is only written when the step changes: every write rebuilds the filter on
+      // the whole canvas, which per frame was a real cost.
+      const split = level < 0.25 ? 0 : Math.round(level * 5) / 2
+      if (split === shownSplit) return
+      shownSplit = split
+      canvas.classList.toggle('fx-bleeding', split > 0)
+      if (split > 0) {
+        splitR.setAttribute('dx', `${-1.5 - split}`)
+        splitB.setAttribute('dx', `${1.5 + split}`)
       }
-      canvas.classList.add('fx-bleeding')
-      splitR.setAttribute('dx', `${(-1.5 - level * 2.5).toFixed(2)}`)
-      splitB.setAttribute('dx', `${(1.5 + level * 2.5).toFixed(2)}`)
     }
     requestAnimationFrame(tick)
   }

@@ -178,6 +178,11 @@ export default function CanvasScene({
   const helixPivot = useRef()
   // Last frame's orbit angle, to report how fast the helix rotates.
   const motionPrevRef = useRef(null)
+  // Orbit mode last frame, to spot the hand-off from a rug click back to scroll.
+  const lastOrbitModeRef = useRef(null)
+  // Auto-spin speed as a share of full speed, eased toward its target so the spin never
+  // changes speed abruptly (starting, slowing under a hover, speeding back up).
+  const spinFactorRef = useRef(0)
   const { size, gl } = useThree()
   const tmpTarget = useRef(new THREE.Vector3())
   const userRotatingRef = useRef(false)
@@ -284,8 +289,12 @@ export default function CanvasScene({
       hoveredOnceRef.current = true
       lastHoverRef.current = now
     }
-    if (orbitModeRef?.current === 'click' || isMobile) autoSpinRef.current = false
-    else if (
+    if (orbitModeRef?.current === 'click' || isMobile) {
+      autoSpinRef.current = false
+      // A click counts as interaction: auto-spin waits its 3 s from the end of the click's
+      // turn, instead of cutting in while the helix is still settling on the clicked rug.
+      lastHoverRef.current = now
+    } else if (
       hoveredOnceRef.current &&
       !autoSpinRef.current &&
       hoveredIdxRef.current < 0 &&
@@ -294,10 +303,21 @@ export default function CanvasScene({
 
     const spinning = autoSpinRef.current && !userRotatingRef.current
     const desired = orbitModeRef?.current === 'click' ? selectedIndex : scrollIndexRef?.current
+    // When a rug click hands back to scroll, the scroll position's index can sit a little off
+    // the clicked rug; turning by that difference made the helix bounce back as it arrived.
+    // Take the scroll index as the new baseline instead (scrolling turns by changes from here).
+    if (lastOrbitModeRef.current === 'click' && orbitModeRef?.current !== 'click' && typeof desired === 'number') {
+      aimedIndexRef.current = desired
+    }
+    lastOrbitModeRef.current = orbitModeRef?.current
+    // Not spinning: the next spin starts from standstill and eases up to speed.
+    if (!spinning) spinFactorRef.current = 0
     if (spinning) {
-      // Much slower while a rug is hovered (not stopped), so the rug stays under the pointer
-      // long enough for its tooltip; full speed again once the pointer leaves.
-      const step = delta * autoSpinSpeed * (hoveredIdxRef.current >= 0 ? 0.12 : 1)
+      // Slower while a rug is hovered (not stopped), so the rug stays under the pointer long
+      // enough for its tooltip; full speed again once the pointer leaves. Eased (~0.4 s).
+      const spinTarget = hoveredIdxRef.current >= 0 ? 0.3 : 1
+      spinFactorRef.current += (spinTarget - spinFactorRef.current) * (1 - Math.exp(-delta * 6))
+      const step = delta * autoSpinSpeed * spinFactorRef.current
       const next = (cam.userData.angle ?? targetAngleRef.current) + step
       cam.userData.angle = next
       targetAngleRef.current = next
@@ -307,14 +327,13 @@ export default function CanvasScene({
       const indexDelta = desired - aimedIndexRef.current
       if (spinWasRef.current) {
         spinWasRef.current = false
+        // Coming off auto-spin: turn the short way to the wanted rug (at most half a turn),
+        // shifting the current angle by whole turns so it lines up with the target.
         const from = cam.userData.angle ?? targetAngleRef.current
-        const fromIndex = from / baseRotation
-        const steps = (desired - fromIndex) % planesPerCycle
-        const base = desired * baseRotation
-        const whole = Math.round((fromIndex - (desired - steps)) / planesPerCycle)
-        const cycle = whole * planesPerCycle * baseRotation
-        cam.userData.angle = from - cycle
-        targetAngleRef.current = base
+        let steps = (((desired - from / baseRotation) % planesPerCycle) + planesPerCycle) % planesPerCycle
+        if (steps > planesPerCycle / 2) steps -= planesPerCycle
+        cam.userData.angle = (desired - steps) * baseRotation
+        targetAngleRef.current = desired * baseRotation
       } else if (indexDelta !== 0) {
         targetAngleRef.current += indexDelta * baseRotation
       }
