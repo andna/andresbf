@@ -792,6 +792,104 @@ body {
   pointer-events: auto;
 }
 
+/* Helix tooltip (IndividualHelix RugTip): HTML over the canvas so its text stays legible
+   under the page's CRT look; it gets a lighter CRT treatment of its own instead (faint
+   scanlines, a slight R / B fringe) and powers on like a tube when it appears. */
+.rug-tip {
+  --tip-cut: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.4rem 0.75rem 0.45rem;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.12) 2px 3px),
+    var(--tip-color);
+  color: var(--tip-bg);
+  font-family: "Turret Road", system-ui, sans-serif;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: -1px 0 rgb(255 40 120 / 0.35), 1px 0 rgb(40 140 255 / 0.35);
+  clip-path: polygon(
+    var(--tip-cut) 0,
+    calc(100% - var(--tip-cut)) 0,
+    100% var(--tip-cut),
+    100% calc(100% - var(--tip-cut)),
+    calc(100% - var(--tip-cut)) 100%,
+    var(--tip-cut) 100%,
+    0 calc(100% - var(--tip-cut)),
+    0 var(--tip-cut)
+  );
+  pointer-events: none;
+  user-select: none;
+}
+
+.rug-tip-title {
+  font-size: 1.45rem;
+  font-weight: 800;
+}
+
+.rug-tip-kicker {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* Hidden until RugTip picks how it appears (first frame). */
+.rug-tip:not(.is-new, .is-slid) {
+  opacity: 0;
+}
+
+/* Power-on: a bright line that jumps open in steps (no easing, so it reads as a failing
+   tube), then the text glitches in. Starts almost at once: the delay holds the first
+   state (a thin bright line), so a long one read as a stall. */
+.rug-tip.is-new {
+  animation: rug-tip-on 0.36s 0.06s steps(1, end) both;
+}
+
+/* The text glitches in on a fresh tooltip, and again when a tooltip slides over to a
+   neighbouring rug (the box itself doesn't power on again then, only its text changes). */
+.rug-tip.is-new > span,
+.rug-tip.is-slid > span {
+  display: block;
+  animation: rug-tip-text 0.34s steps(1, end) both;
+}
+
+.rug-tip.is-new > span {
+  animation-delay: 0.3s;
+}
+
+/* Sliding between two portfolio rugs: only the title changes, so "Portfolio" stays still. */
+.rug-tip.is-slid.same-kicker > .rug-tip-kicker {
+  animation: none;
+}
+
+/* Few states on purpose (about 11 per second): a low frame-rate signal, not smooth motion. */
+@keyframes rug-tip-on {
+  /* Brightness stays low so the box reads as the accent color, not a white flash. */
+  0% { transform: translateX(-6px) scale(1.25, 0.04); filter: brightness(1.25); }
+  25% { transform: translateX(5px) scale(1, 0.4); filter: brightness(1.15); }
+  50% { transform: translateX(-3px) scale(1, 1.1); filter: brightness(1.1); }
+  75% { transform: translateX(1px) scale(1, 0.9); filter: brightness(1.05); }
+  100% { transform: none; filter: none; }
+}
+
+@keyframes rug-tip-text {
+  0% { opacity: 1; transform: translateX(-4px); clip-path: inset(0 0 55% 0); text-shadow: -3px 0 rgb(255 40 120 / 0.8), 3px 0 rgb(40 140 255 / 0.8); }
+  25% { opacity: 0.25; transform: translateX(3px); clip-path: inset(40% 0 0 0); text-shadow: 2px 0 rgb(255 40 120 / 0.7), -2px 0 rgb(40 140 255 / 0.7); }
+  50% { opacity: 1; transform: translateX(-2px); clip-path: inset(25% 0 30% 0); text-shadow: -2px 0 rgb(255 40 120 / 0.6), 2px 0 rgb(40 140 255 / 0.6); }
+  75% { opacity: 0.6; transform: translateX(1px); clip-path: none; }
+  100% { opacity: 1; transform: none; clip-path: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rug-tip.is-new,
+  .rug-tip.is-new > span,
+  .rug-tip.is-slid > span {
+    animation: none;
+  }
+}
+
 .mobile-header-overlay,
 .mobile-header-menu {
   display: none;

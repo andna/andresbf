@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { readThemeColors } from '../../theme.js'
 import { useFrame } from '@react-three/fiber'
-import { Billboard, Line } from '@react-three/drei'
+import { Billboard, Html, Line } from '@react-three/drei'
 import { gpuDevices } from './gpu.js'
 
 const labelMapSize = 1024
@@ -140,63 +140,6 @@ const setBackTextUv = (matrix, rot, skewX, skewY) => {
 
 const textLift = 0.00
 
-const tipFont = '800 64px "Turret Road", system-ui, sans-serif'
-const tipKickerFont = '700 32px "Turret Road", system-ui, sans-serif'
-
-const makeTipTexture = (title, kicker, color, bg) => {
-  const canvas = document.createElement('canvas')
-  const measure = canvas.getContext('2d')
-  measure.font = tipFont
-  const textW = measure.measureText(title).width
-  measure.font = tipKickerFont
-  const kickerW = kicker ? measure.measureText(kicker).width : 0
-  const padX = 40
-  const padY = 28
-  const w = Math.ceil(Math.max(textW, kickerW) + padX * 2)
-  const h = kicker ? 32 + 12 + 64 + padY * 2 : 64 + padY * 2
-  canvas.width = w
-  canvas.height = h
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = color
-  ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = bg
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  if (kicker) {
-    // Title first, kicker under it: reads "XR Portfolio", like the portfolio header.
-    ctx.font = tipFont
-    ctx.fillText(title, w / 2, padY + 32)
-    ctx.font = tipKickerFont
-    ctx.fillText(kicker, w / 2, padY + 64 + 12 + 16)
-  } else {
-    ctx.font = tipFont
-    ctx.fillText(title, w / 2, h / 2 + 2)
-  }
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.generateMipmaps = false
-  tex.minFilter = THREE.LinearFilter
-  tex.magFilter = THREE.LinearFilter
-  return { tex, aspect: w / h }
-}
-
-// Tooltip text never changes per section, so each texture is drawn once and reused:
-// the tooltip mounts and unmounts as planes pass under the pointer, and redrawing
-// plus re-uploading the texture each time caused visible hitches.
-const tipCache = new Map()
-const tipFontsReady = () => document.fonts.check(tipFont) && document.fonts.check(tipKickerFont)
-const getTipTexture = (title, kicker, color, bg) => {
-  const key = `${title}\u0000${kicker ?? ''}\u0000${color}\u0000${bg}`
-  const fontsReady = tipFontsReady()
-  const cached = tipCache.get(key)
-  if (cached && (cached.fontsReady || !fontsReady)) return cached
-  // Redraw once the web font has loaded; the fallback-font version is replaced.
-  cached?.tex.dispose()
-  const next = { ...makeTipTexture(title, kicker, color, bg), fontsReady }
-  tipCache.set(key, next)
-  return next
-}
-
 const desktopTipY = [
   -0.53, // C1
   -0.31, // C3
@@ -229,10 +172,13 @@ function tipFor(index, angle, baseRotation, radius) {
 }
 
 function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, anchor = [0, 0, 0], index, baseRotation, radius, poseRef }) {
-  const [tipMap, setTipMap] = useState(() => getTipTexture(title, kicker, color, bg))
   const groupRef = useRef()
   const lineRef = useRef()
+  // The box is HTML over the canvas (crisp text, its own light CRT styling in global.css);
+  // its size in this group's units is measured each frame so the leader line meets its edge.
   const boxRef = useRef()
+  const boxSize = useRef({ w: (kicker ? 0.22 : 0.16) * 4, h: kicker ? 0.22 : 0.16 })
+  const worldScale = useRef(new THREE.Vector3())
   const boxGroupRef = useRef()
   const right = useRef(new THREE.Vector3())
   const up = useRef(new THREE.Vector3())
@@ -245,6 +191,8 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
   const center = useRef(new THREE.Vector3())
   const tipVec = useRef(new THREE.Vector3())
   const started = useRef(0)
+  // The kicker of the tooltip this one replaces ("Portfolio" stays put between portfolio rugs).
+  const prevKicker = useRef(null)
   const slide = useRef(false)
   const placed = useRef(false)
   const dotMatRef = useRef()
@@ -252,27 +200,12 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
   const rugNormal = useRef(new THREE.Vector3())
   const rugPos = useRef(new THREE.Vector3())
   const rugView = useRef(new THREE.Vector3())
-  const boxH = kicker ? 0.22 : 0.16
-  const boxW = boxH * (tipMap?.aspect || 4)
   const tip = [0, tipY, tipZ]
-
-  useEffect(() => {
-    let cancelled = false
-    const apply = () => {
-      if (!cancelled) setTipMap(getTipTexture(title, kicker, color, bg))
-    }
-    apply()
-    if (!tipFontsReady()) {
-      Promise.all([document.fonts.load(tipFont), document.fonts.load(tipKickerFont)]).then(apply)
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [title, kicker, color, bg])
 
   useLayoutEffect(() => {
     const carry = tipCarryRef.current
     const fromSlot = carry.slot
+    prevKicker.current = carry.kicker ?? null
     const f2c2 = (fromSlot === 4 && slot === 5) || (fromSlot === 5 && slot === 4)
     if (carry.justClosed && !f2c2) {
       slide.current = true
@@ -293,9 +226,19 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
     const grow = !slide.current
     const u = Math.min(1, elapsed / 0.32)
     const t = 1 - (1 - u) ** 3
-    const boxU = grow ? Math.min(1, Math.max(0, (elapsed - 0.2) / 0.12)) : 1
-    const boxT = 1 - (1 - boxU) ** 3
-    if (boxRef.current) boxRef.current.scale.setScalar(grow ? 0.02 + 0.98 * boxT : 1)
+    const box = boxRef.current
+    if (box && !box.dataset.shown) {
+      // Revealed one frame late: on its first frame the HTML can still sit at the rug's
+      // center (before the position below reaches it), which flashed the box far from its
+      // spot. Fresh tooltips power on like a CRT; one carried over from a neighbour slides.
+      if (box.dataset.placed) {
+        box.dataset.shown = '1'
+        box.classList.add(grow ? 'is-new' : 'is-slid')
+        if (!grow && kicker && kicker === prevKicker.current) box.classList.add('same-kicker')
+      } else {
+        box.dataset.placed = '1'
+      }
+    }
     group.updateWorldMatrix(true, false)
     if (slide.current && !placed.current) {
       fromLocal.current.copy(fromWorld.current)
@@ -319,6 +262,13 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
     const dy = toAnchor.current.dot(up.current)
     const ax = Math.abs(dx)
     const ay = Math.abs(dy)
+    if (box?.offsetWidth) {
+      group.getWorldScale(worldScale.current)
+      const perPx = 1 / ((camera.zoom || 1) * (worldScale.current.x || 1))
+      boxSize.current.w = box.offsetWidth * perPx
+      boxSize.current.h = box.offsetHeight * perPx
+    }
+    const { w: boxW, h: boxH } = boxSize.current
     const s = Math.min(ax > 1e-5 ? (boxW / 2) / ax : Infinity, ay > 1e-5 ? (boxH / 2) / ay : Infinity)
     end.current.copy(center.current)
     if (Number.isFinite(s)) end.current.addScaledVector(right.current, dx * s).addScaledVector(up.current, dy * s)
@@ -331,6 +281,7 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
     group.localToWorld(carry.world)
     carry.hasPos = true
     carry.slot = liveSlot
+    carry.kicker = kicker ?? null
     const rug = group.parent
     if (rug) {
       rug.getWorldPosition(rugPos.current)
@@ -373,14 +324,12 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
         </mesh>
       </Billboard>
       <group ref={boxGroupRef}>
-        <Billboard>
-          {tipMap && (
-            <mesh ref={boxRef} scale={slide.current ? 1 : 0.02} raycast={() => null} renderOrder={10}>
-              <planeGeometry args={[boxW, boxH]} />
-              <meshBasicMaterial map={tipMap.tex} dispose={null} transparent depthTest={false} depthWrite toneMapped={false} side={THREE.DoubleSide} />
-            </mesh>
-          )}
-        </Billboard>
+        <Html center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+          <div ref={boxRef} className="rug-tip" style={{ '--tip-color': color, '--tip-bg': bg }}>
+            <span className="rug-tip-title">{title}</span>
+            {kicker && <span className="rug-tip-kicker">{kicker}</span>}
+          </div>
+        </Html>
       </group>
     </group>
   )
@@ -391,15 +340,6 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
 // recompiled (a visible freeze) every time a tooltip appeared after the last one closed.
 // Mounting them up front also moves the first compile to page load instead of first hover.
 const warmPoints = [[0, 0, 0], [0, 0, 0]]
-let warmMap
-const getWarmMap = () => {
-  if (!warmMap) {
-    warmMap = new THREE.CanvasTexture(document.createElement('canvas'))
-    warmMap.colorSpace = THREE.SRGBColorSpace
-  }
-  return warmMap
-}
-
 export function TipWarmup() {
   return (
     <group scale={0} raycast={() => null}>
@@ -418,10 +358,6 @@ export function TipWarmup() {
       <mesh frustumCulled={false} raycast={() => null}>
         <planeGeometry args={[0, 0]} />
         <meshBasicMaterial transparent opacity={0} side={THREE.DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
-      </mesh>
-      <mesh frustumCulled={false} raycast={() => null}>
-        <planeGeometry args={[0, 0]} />
-        <meshBasicMaterial map={getWarmMap()} transparent opacity={0} depthTest={false} depthWrite toneMapped={false} side={THREE.DoubleSide} />
       </mesh>
     </group>
   )

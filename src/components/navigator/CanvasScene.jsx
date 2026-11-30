@@ -295,7 +295,10 @@ export default function CanvasScene({
     const spinning = autoSpinRef.current && !userRotatingRef.current
     const desired = orbitModeRef?.current === 'click' ? selectedIndex : scrollIndexRef?.current
     if (spinning) {
-      const next = (cam.userData.angle ?? targetAngleRef.current) + delta * autoSpinSpeed
+      // Much slower while a rug is hovered (not stopped), so the rug stays under the pointer
+      // long enough for its tooltip; full speed again once the pointer leaves.
+      const step = delta * autoSpinSpeed * (hoveredIdxRef.current >= 0 ? 0.12 : 1)
+      const next = (cam.userData.angle ?? targetAngleRef.current) + step
       cam.userData.angle = next
       targetAngleRef.current = next
       currentIndexRef.current = next / baseRotation
