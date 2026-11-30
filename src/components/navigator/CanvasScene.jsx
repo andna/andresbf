@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { OrbitControls, OrthographicCamera } from '@react-three/drei'
 import Helix, { helixPlaneY } from './Helix.jsx'
+import CrtPass from './CrtPass.jsx'
 
 const cornerScratch = new THREE.Vector3()
 const boundScratch = new THREE.Vector3()
@@ -175,6 +176,8 @@ export default function CanvasScene({
   const camRef = useRef()
   const controlsRef = useRef()
   const helixPivot = useRef()
+  // Last frame's orbit angle, to report how fast the helix rotates.
+  const motionPrevRef = useRef(null)
   const { size, gl } = useThree()
   const tmpTarget = useRef(new THREE.Vector3())
   const userRotatingRef = useRef(false)
@@ -184,8 +187,10 @@ export default function CanvasScene({
   const orbitRight = useRef(new THREE.Vector3(1, 0, 0))
   const orbitForward = useRef(new THREE.Vector3())
   const autoSpinRef = useRef(false)
-  const lastHoverRef = useRef(0)
-  const hoveredOnceRef = useRef(false)
+  // Auto-spin starts once nothing has been hovered or scrolled for 3 s. On load it counts
+  // as already idle for 2.5 s, so the helix starts spinning about half a second in.
+  const lastHoverRef = useRef(performance.now() - 2500)
+  const hoveredOnceRef = useRef(true)
   const seenWheelRef = useRef(0)
   const hoveredIdxRef = useRef(hoveredPlaneIdx)
   hoveredIdxRef.current = hoveredPlaneIdx
@@ -335,6 +340,15 @@ export default function CanvasScene({
     }
     cam.lookAt(tmpTarget.current)
 
+    // How fast the helix rotates (orbit angle per second; auto-spin, scroll or drag). The
+    // page's glitch effect reads it so the helix only glitches while it rotates.
+    const prev = motionPrevRef.current
+    if (prev && delta > 0) {
+      window.__helixMotion = Math.abs(a - prev.a) / delta
+      window.__helixMotionAt = performance.now()
+    }
+    motionPrevRef.current = { a }
+
     const [ox, oy] = offsetPx
     if (Math.abs(ox) > 0.01 || Math.abs(oy) > 0.01) cam.setViewOffset(size.width, size.height, -ox, -oy, size.width, size.height)
     else cam.clearViewOffset()
@@ -474,6 +488,8 @@ export default function CanvasScene({
           />
         </group>
       </group>
+
+      <CrtPass pivotRef={helixPivot} />
 
       <OrthographicCamera ref={camRef} makeDefault zoom={orthoZoom} />
       <OrbitControls

@@ -743,17 +743,21 @@ export default function IndividualHelix({
       {isHover && showTips && title && !mutePointer && (
         <RugTip title={title} kicker={kicker} color={colors.accent} bg={colors.bg} tipY={tipY} tipZ={tipZ} slot={slot} tipCarryRef={tipCarryRef} anchor={tipAnchor} index={index} baseRotation={baseRotation} radius={radius} poseRef={poseRef} />
       )}
-      {!isMobile && corners.map((pt, i) => (
-        <group key={i} position={pt} raycast={() => null}>
-          <mesh>
-            <sphereGeometry args={[0.004, 12, 12]} />
-            <meshBasicMaterial
-              color={colors.accent}
-              transparent
-              opacity={isSel ? 1 : 0.45}
-              depthWrite={false}
-            />
-          </mesh>
+      {/* Corner markers: dots on desktop; on every screen CrtPass reads them to place
+          its damage (strongest at the corners) while the helix moves. */}
+      {corners.map((pt, i) => (
+        <group key={i} position={pt} userData={{ bleedCorner: true }} raycast={() => null}>
+          {!isMobile && (
+            <mesh>
+              <sphereGeometry args={[0.004, 12, 12]} />
+              <meshBasicMaterial
+                color={colors.accent}
+                transparent
+                opacity={isSel ? 1 : 0.45}
+                depthWrite={false}
+              />
+            </mesh>
+          )}
         </group>
       ))}
     </group>

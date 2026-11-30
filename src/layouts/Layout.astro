@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import GlitchFx from '../components/fx/GlitchFx.astro';
 
 interface Props {
   title?: string;
@@ -32,5 +33,6 @@ const {
   </head>
   <body>
     <slot />
+    <GlitchFx />
   </body>
 </html>
