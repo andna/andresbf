@@ -1,4 +1,5 @@
 ---
+import { inlineIcon } from '../../lib/inlineIcon.js';
 const { name, url = '', field, logo = false, entries, points = [], side = null, nested = false } = Astro.props;
 const split = points.length > 0 || Boolean(side);
 const present = entries.some((entry) => entry.type === 'start' && entry.label === 'Present');
@@ -11,7 +12,7 @@ const groupOffsets = grouped ? points.map((_, index) => points.slice(0, index).r
 <div class:list={['experience-card', { 'experience-card-split': split, 'experience-card-nested': nested }]}>
   <div class="experience-body">
   <div class="experience-head">
-    {logoUrl && <span class:list={['experience-logo', { 'experience-logo-mark': logo !== true }]} style={`--experience-logo: url("${logoUrl}")`} aria-hidden="true"></span>}
+    {logoUrl && <span class:list={['experience-logo', { 'experience-logo-mark': logo !== true }]} aria-hidden="true" set:html={inlineIcon(logoUrl)}></span>}
     <div class="experience-org">
       <h2 class="experience-org-name">{url ? <a href={url} target="_blank" rel="noopener noreferrer">{name}</a> : name}</h2>
       {field && <p class="experience-org-field">{field}</p>}
@@ -76,7 +77,7 @@ const groupOffsets = grouped ? points.map((_, index) => points.slice(0, index).r
             </span>
           </p>
           {entry.logo && (
-            <span class="experience-role-logo" style={`--experience-logo: url("${entry.logo}")`} aria-hidden="true"></span>
+            <span class="experience-role-logo" aria-hidden="true"><span class="experience-role-logo-icon" set:html={inlineIcon(entry.logo)}></span></span>
           )}
         </li>
       );

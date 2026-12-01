@@ -211,6 +211,7 @@ export default function Navigator({ sections }) {
   const selectedIndexRef = useRef(0)
   const pendingSelectRef = useRef(0)
   const selectTimerRef = useRef(0)
+  const lastSelectAtRef = useRef(0)
   const scrollLockRef = useRef(false)
   const scrollTargetRef = useRef(null)
   const poseRef = useRef({
@@ -1114,7 +1115,12 @@ export default function Navigator({ sections }) {
     const section = helixSections[selectedIndex]
     label.textContent = mobileLogoLabel(section)
     kicker.textContent = ''
-    if (section?.icon) logo.style.setProperty('--section-icon', `url("${section.icon}")`)
+    // Show the current section's icon (all of them are inline in the header icon).
+    if (section?.icon) {
+      for (const icon of logo.querySelectorAll('.mobile-header-logo-icon')) {
+        icon.classList.toggle('is-current', icon.getAttribute('data-icon') === section.icon)
+      }
+    }
   }, [selectedIndex, helixSections])
 
   useEffect(() => {
@@ -1198,14 +1204,24 @@ export default function Navigator({ sections }) {
           }
           return
         }
-        if (selectTimerRef.current) window.clearTimeout(selectTimerRef.current)
-        selectTimerRef.current = window.setTimeout(() => {
+        // Throttled, not debounced (a debounce held the rug / header icon until the scroll
+        // stopped): the selection follows the scroll, applied at once when the last change
+        // was 140 ms ago or more, otherwise once that time is up.
+        const apply = () => {
           selectTimerRef.current = 0
           const pending = pendingSelectRef.current
           if (pending === selectedIndexRef.current) return
+          lastSelectAtRef.current = performance.now()
           selectedIndexRef.current = pending
           setSelectedIndex(pending)
-        }, 140)
+        }
+        const wait = 140 - (performance.now() - lastSelectAtRef.current)
+        if (wait <= 0) {
+          if (selectTimerRef.current) window.clearTimeout(selectTimerRef.current)
+          apply()
+        } else if (!selectTimerRef.current) {
+          selectTimerRef.current = window.setTimeout(apply, wait)
+        }
         return
       }
       if (next === selectedIndexRef.current) return

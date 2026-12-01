@@ -1,14 +1,15 @@
 ---
 // A damaged-CRT look on objects only (the helix, header art and name, section headings,
-// logos); the background is left alone.
+// hero buttons, logos); the background is left alone.
 // - Always: each object's alpha is dithered to a few levels with a Bayer pattern (the
 //   helix rugs and antialiased edges break into dots), scanlines are cut into it, and R
 //   and B are split sideways.
-// - Only while the helix moves: its R / B split widens with its speed here, and
-//   navigator/CrtPass.jsx breaks its pixels in the 3D renderer (smears, blocks and torn
-//   rows, strongest at the rug corners, plus a fading trail). CanvasScene publishes the
-//   speed as window.__helixMotion. Both settle back to the still look when it stops.
-// Add ?fx=0 to the URL to turn it off. Reduced motion keeps the still look only.
+// - Nothing runs while the helix turns. When it comes to rest after a real turn,
+//   navigator/CrtPass.jsx makes it fail to lock for a moment (bands of rows jump), and in
+//   step with that (window.__helixGlitch) the helix's R / B split widens here and the
+//   section titles on screen glitch too.
+// Add ?fx=0 to the URL to turn it off, ?fx=still for the still look without the lock-in
+// glitch. Reduced motion keeps the still look only.
 ---
 
 <svg class="fx-defs" width="0" height="0" aria-hidden="true" focusable="false">
@@ -54,11 +55,15 @@
     overflow: hidden;
   }
 
-  html.fx-on :is(
+  /* :where keeps this rule's specificity low, so the mobile overrides below (and the
+     helix's lock-in rule) always win. */
+  html.fx-on :where(
     .stage-helix canvas,
     .header-mountains,
     .header-name,
     .content h1,
+    .chrome-button,
+    .header-circle,
     .experience-logo,
     .experience-role-logo,
     .certificate-logo
@@ -66,16 +71,70 @@
     filter: url(#fx-corrupt);
   }
 
-  /* The helix while it moves: a wider split. */
+  /* The helix during its lock-in glitch: a wider split. */
   html.fx-on .stage-helix canvas.fx-bleeding {
     filter: url(#fx-corrupt-bleed);
+  }
+
+  /* Section titles on screen glitch along with the helix's lock-in (the same choppy
+     glitch as the helix tooltip's text, keyframes in global.css). */
+  /* No fill mode: when it ends the title is back to its own styles. Holding the last frame
+     (with a clip-path animated under the SVG filter) left titles unpainted in some browsers. */
+  html.fx-on .content h1.fx-arrive {
+    animation: rug-tip-text 0.34s steps(1, end);
+  }
+
+  /* Mobile: some mobile browsers don't render the SVG filter (the helix lost its
+     scanlines; titles showed and then dropped). So on mobile everything gets a plain-CSS
+     version of the still look instead: an R / B fringe (drop-shadows, text-shadow on
+     titles) and thin scanlines cut by a gradient mask (icons are inline SVG, so no icon
+     image sits in a mask: those flashed on phones). No dithering, no glitch animations. */
+  @media (orientation: portrait) {
+    html.fx-on {
+      --fx-scan: repeating-linear-gradient(to bottom, #000 0 1.5px, rgb(0 0 0 / 0.35) 1.5px 2px);
+      --fx-fringe: drop-shadow(-1.5px 0 rgb(255 40 120 / 0.55)) drop-shadow(1.5px 0 rgb(40 140 255 / 0.55));
+    }
+
+    html.fx-on .content h1,
+    html.fx-on .content h1.fx-arrive {
+      filter: none;
+      animation: none;
+      text-shadow: -1.5px 0 rgb(255 40 120 / 0.55), 1.5px 0 rgb(40 140 255 / 0.55);
+      -webkit-mask-image: var(--fx-scan);
+      mask-image: var(--fx-scan);
+    }
+
+    html.fx-on :is(
+      .stage-helix canvas,
+      .stage-helix canvas.fx-bleeding,
+      .header-mountains,
+      .header-name,
+      .chrome-button,
+      .header-circle,
+      .experience-logo,
+      .experience-role-logo,
+      .certificate-logo,
+      .mobile-header-logo-mark
+    ) {
+      filter: var(--fx-fringe);
+      -webkit-mask-image: var(--fx-scan);
+      mask-image: var(--fx-scan);
+    }
+
+    /* The header icon's label hangs below its box: fringe on the label itself
+       and no mask (a mask on the wrapper would cut it off). */
+    html.fx-on .mobile-header-logo-label {
+      filter: var(--fx-fringe);
+    }
   }
 </style>
 
 <script>
   const root = document.documentElement
-  const off = new URLSearchParams(location.search).get('fx') === '0'
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const fxParam = new URLSearchParams(location.search).get('fx')
+  const off = fxParam === '0'
+  // ?fx=still: the still look only, without the lock-in glitch.
+  const calm = fxParam === 'still' || matchMedia('(prefers-reduced-motion: reduce)').matches
 
   const canvasUrl = (w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void) => {
     const canvas = document.createElement('canvas')
@@ -90,6 +149,8 @@
     interface Window {
       __helixMotion?: number
       __helixMotionAt?: number
+      __helixTransition?: boolean
+      __helixGlitch?: number
     }
   }
 
@@ -119,35 +180,34 @@
     const splitR = document.querySelector('.fx-bleed-split-r')
     const splitB = document.querySelector('.fx-bleed-split-b')
     if (!splitR || !splitB) return
+    splitR.setAttribute('dx', '-4')
+    splitB.setAttribute('dx', '4')
 
-    // Helix rotation speed (orbit angle, rad per second) that maxes the effect out.
-    // A section change peaks around 10 and eases out over ~2 s.
-    const fullSpeed = 6
+    // Follows the helix's lock-in glitch (CrtPass publishes its strength as
+    // window.__helixGlitch): while it runs, the helix gets the wider split (one filter swap
+    // at the start, one at the end), and as it starts, the section titles on screen glitch
+    // too. Nothing else runs per frame.
     let canvas: Element | null = null
-    let level = 0
-    let shownSplit = 0
+    let glitching = false
 
     const tick = () => {
       requestAnimationFrame(tick)
+      const now = (window.__helixGlitch ?? 0) > 0
+      if (now === glitching) return
+      glitching = now
       if (!canvas?.isConnected) canvas = document.querySelector('.stage-helix canvas')
-      if (!canvas) return
-      const fresh = performance.now() - (window.__helixMotionAt ?? 0) < 120
-      const speed = fresh ? window.__helixMotion ?? 0 : 0
-      // sqrt so slow drifts still show a little; quick to react, slower to settle (like
-      // phosphor that takes a moment to recover).
-      const target = Math.min(1, Math.sqrt(speed / fullSpeed))
-      level += (target - level) * (target > level ? 0.5 : 0.12)
-      if (level < 0.03) level = 0
-      // The slow idle spin keeps the still filter. Above that, the split widens in 0.5 px
-      // steps and is only written when the step changes: every write rebuilds the filter on
-      // the whole canvas, which per frame was a real cost.
-      const split = level < 0.25 ? 0 : Math.round(level * 5) / 2
-      if (split === shownSplit) return
-      shownSplit = split
-      canvas.classList.toggle('fx-bleeding', split > 0)
-      if (split > 0) {
-        splitR.setAttribute('dx', `${-1.5 - split}`)
-        splitB.setAttribute('dx', `${1.5 + split}`)
+      canvas?.classList.toggle('fx-bleeding', now)
+      // Titles only glitch on desktop; mobile leaves them alone.
+      if (!now || matchMedia('(orientation: portrait)').matches) return
+      for (const title of document.querySelectorAll('.content h1')) {
+        const r = title.getBoundingClientRect()
+        if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue
+        title.classList.remove('fx-arrive')
+        // Restart the animation even if the class was just there.
+        void (title as HTMLElement).offsetWidth
+        title.classList.add('fx-arrive')
+        // Drop the class when it's done, so nothing from the glitch stays on the title.
+        title.addEventListener('animationend', () => title.classList.remove('fx-arrive'), { once: true })
       }
     }
     requestAnimationFrame(tick)

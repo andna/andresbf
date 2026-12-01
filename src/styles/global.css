@@ -136,6 +136,30 @@ body {
   mask: var(--theme-icon) center / contain no-repeat;
 }
 
+/* Inline-SVG icons (lib/inlineIcon.js): drawn by the SVG itself in currentColor, sized
+   by their box. They replaced CSS-mask icons, which flashed on phones when an ancestor
+   faded in (opening the mobile menu). */
+.logo.logo-inline {
+  background: none;
+  color: var(--accent-color);
+  -webkit-mask: none;
+  mask: none;
+}
+
+:is(
+  .logo-inline,
+  .title-icon,
+  .experience-logo,
+  .experience-role-logo-icon,
+  .certificate-logo,
+  .portfolio-tab-icon,
+  .mobile-header-logo-icon
+) > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* Shows the theme a click switches to: moon in light mode, sun in dark mode. */
 .theme-toggle-button {
   appearance: none;
@@ -186,15 +210,17 @@ body {
   align-items: center;
 }
 
-.has-title-icon > h1:first-of-type::before {
-  content: "";
+.has-title-icon > .title-icon {
+  display: none; /* until the page script moves it into the heading */
+}
+
+.has-title-icon > h1:first-of-type > .title-icon {
+  display: block;
   flex: none;
   width: 0.55em;
   height: 0.55em;
   margin-right: 0.25em;
-  background-color: var(--accent-color);
-  -webkit-mask: var(--title-icon) center / contain no-repeat;
-  mask: var(--title-icon) center / contain no-repeat;
+  color: var(--accent-color);
   pointer-events: none;
 }
 
@@ -1235,13 +1261,10 @@ body {
   border-radius: 50%;
 }
 
-.experience-role-logo::before {
-  content: "";
+.experience-role-logo-icon {
   position: absolute;
   inset: 22%;
-  background-color: var(--secondary-color);
-  -webkit-mask: var(--experience-logo) center / contain no-repeat;
-  mask: var(--experience-logo) center / contain no-repeat;
+  color: var(--secondary-color);
 }
 
 .experience-points {
@@ -1471,13 +1494,17 @@ body {
   justify-self: end;
   width: var(--experience-dates);
   height: var(--experience-dates);
-  background-color: var(--secondary-color);
-  -webkit-mask: var(--experience-logo) right center / contain no-repeat;
-  mask: var(--experience-logo) right center / contain no-repeat;
+  color: var(--secondary-color);
 }
 
 .experience-logo-mark {
   height: 2.65rem;
+}
+
+/* Right-aligned in its box, like the mask it replaced. */
+.experience-logo > svg {
+  width: auto;
+  margin-left: auto;
 }
 
 .content .experience-org-name {
@@ -2082,7 +2109,11 @@ html[data-theme="dark"] .content .experience-org-name {
     pointer-events: none;
   }
 
+  /* Under the icon, level, in the accent color (it sits on the page, not on the icon). */
   .mobile-header-logo-label {
+    position: absolute;
+    top: calc(100% + 0.15rem);
+    left: 50%;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2090,11 +2121,8 @@ html[data-theme="dark"] .content .experience-org-name {
     font-family: "Turret Road", system-ui, sans-serif;
     line-height: 1;
     text-align: center;
-    position: relative;
-    color: var(--bg-color);
-    -webkit-text-stroke: 2px var(--accent-color);
-    paint-order: stroke fill;
-    transform: rotate(-45deg);
+    color: var(--accent-color);
+    transform: translateX(-50%);
   }
 
   .mobile-header-logo-kicker {
@@ -2109,19 +2137,27 @@ html[data-theme="dark"] .content .experience-org-name {
   }
 
   .mobile-header-logo-name {
-    font-size: 34cqmin;
+    font-size: 22cqmin;
     font-weight: 700;
     letter-spacing: -0.04em;
     white-space: nowrap;
   }
 
-  /* The current section's icon, under the label. */
+  /* The current section's icon (all are inline; Navigator marks the current one). */
   .mobile-header-logo-mark {
     position: absolute;
     inset: 0;
-    background-color: var(--accent-color);
-    -webkit-mask: var(--section-icon, url("/logo-a.svg")) center / contain no-repeat;
-    mask: var(--section-icon, url("/logo-a.svg")) center / contain no-repeat;
+    color: var(--accent-color);
+  }
+
+  .mobile-header-logo-icon {
+    position: absolute;
+    inset: 0;
+    display: none;
+  }
+
+  .mobile-header-logo-icon.is-current {
+    display: block;
   }
 
   .header-hero {
@@ -2768,9 +2804,6 @@ html[data-theme="dark"] .content .experience-org-name {
     display: block;
     width: calc(var(--copy) * 3);
     height: calc(var(--copy) * 3);
-    background-color: currentColor;
-    -webkit-mask: var(--tab-icon) center / contain no-repeat;
-    mask: var(--tab-icon) center / contain no-repeat;
   }
 
   /* No octagon frame here: just big icons that light up when active or hovered. */
@@ -2923,9 +2956,7 @@ html[data-theme="dark"] .content .experience-org-name {
 .certificate-logo {
   width: 4.5rem;
   height: 4.5rem;
-  background-color: var(--secondary-color);
-  -webkit-mask: var(--certificate-logo) center / contain no-repeat;
-  mask: var(--certificate-logo) center / contain no-repeat;
+  color: var(--secondary-color);
 }
 
 .content .certificate-name {

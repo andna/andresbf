@@ -15,6 +15,7 @@ import { experienceJobs } from '../data/experience.js';
 import { portfolioProjects } from '../data/portfolio.js';
 import { certificates } from '../data/certificates.js';
 import { socialLinks } from '../data/social.js';
+import { inlineIcon } from '../lib/inlineIcon.js';
 
 const contentById = {
   header: Header,
@@ -26,11 +27,11 @@ const contentById = {
 };
 
 // Icon drawn before a section's heading: its own titleIcon, else its helix icon (the blank
-// end rugs' helix icons stay on the helix only).
-const titleIconStyle = (id) => {
+// end rugs' helix icons stay on the helix only). Rendered inline next to the section's
+// content and moved into its <h1> by the script after <main>.
+const titleIcon = (id) => {
   const section = sections.find((entry) => entry.id === id);
-  const icon = section?.titleIcon ?? (section?.blank ? undefined : section?.icon);
-  return icon ? `--title-icon: url("${icon}")` : undefined;
+  return section?.titleIcon ?? (section?.blank ? undefined : section?.icon);
 };
 
 const articles = sections.map(({ id }) => ({ id, Content: contentById[id] }));
@@ -53,14 +54,18 @@ for (const article of articles) {
       <div class="chrome-bar">
         {socialLinks.map(({ name, href, icon }) => (
           <a class="chrome-button" href={href} target="_blank" rel="noopener noreferrer" aria-label={name} title={name}>
-            <span class="logo" style={`--logo: url("${icon}")`} aria-hidden="true"></span>
+            <span class="logo logo-inline" aria-hidden="true" set:html={inlineIcon(icon)}></span>
           </a>
         ))}
         <ThemeToggle client:load />
       </div>
     </header>
     <span class="mobile-header-logo">
-      <span class="mobile-header-logo-mark"></span>
+      <span class="mobile-header-logo-mark">
+        {[...new Set(sections.map((section) => section.icon).filter(Boolean))].map((icon) => (
+          <span class:list={['mobile-header-logo-icon', { 'is-current': icon === sections[0]?.icon }]} data-icon={icon} set:html={inlineIcon(icon)}></span>
+        ))}
+      </span>
       <span class="mobile-header-logo-label">
         <span class="mobile-header-logo-kicker"></span>
         <span class="mobile-header-logo-name"></span>
@@ -92,10 +97,10 @@ for (const article of articles) {
                           class="portfolio-tab"
                           role="tab"
                           data-portfolio-target={id}
-                          style={`--tab-index: ${index}; --tab-icon: url("${sections.find((section) => section.id === id)?.icon ?? ''}")`}
+                          style={`--tab-index: ${index}`}
                           aria-label={sections.find((section) => section.id === id)?.title ?? ''}
                         >
-                          <span class="portfolio-tab-icon" aria-hidden="true"></span>
+                          <span class="portfolio-tab-icon" aria-hidden="true" set:html={inlineIcon(sections.find((section) => section.id === id)?.icon)}></span>
                           <span class="portfolio-tab-label">{sections.find((section) => section.id === id)?.title ?? ''}</span>
                         </button>
                       ))}
@@ -114,7 +119,8 @@ for (const article of articles) {
             const { id, Content } = group;
             if (id === 'experience') {
               return (
-                <section id={id} class:list={[{ 'has-title-icon': titleIconStyle(id) }]} style={titleIconStyle(id)}>
+                <section id={id} class:list={[{ 'has-title-icon': titleIcon(id) }]}>
+                  {titleIcon(id) && <span class="title-icon" aria-hidden="true" set:html={inlineIcon(titleIcon(id))}></span>}
                   <Content />
                   <div class="experience-list">
                     {experienceJobs.map((job) => (
@@ -159,12 +165,13 @@ for (const article of articles) {
             }
             if (id === 'education') {
               return (
-                <section id={id} class:list={[{ 'has-title-icon': titleIconStyle(id) }]} style={titleIconStyle(id)}>
+                <section id={id} class:list={[{ 'has-title-icon': titleIcon(id) }]}>
+                  {titleIcon(id) && <span class="title-icon" aria-hidden="true" set:html={inlineIcon(titleIcon(id))}></span>}
                   <Content />
                   <ul class="certificate-grid">
                     {certificates.map(({ name, logo }) => (
                       <li class="certificate">
-                        <span class="certificate-logo" style={`--certificate-logo: url("${logo}")`} aria-hidden="true"></span>
+                        <span class="certificate-logo" aria-hidden="true" set:html={inlineIcon(logo)}></span>
                         <span class="certificate-name">{name}</span>
                       </li>
                     ))}
@@ -173,13 +180,20 @@ for (const article of articles) {
               );
             }
             return (
-              <section id={id} class:list={[{ 'has-title-icon': titleIconStyle(id) }]} style={titleIconStyle(id)}>
+              <section id={id} class:list={[{ 'has-title-icon': titleIcon(id) }]}>
+                {titleIcon(id) && <span class="title-icon" aria-hidden="true" set:html={inlineIcon(titleIcon(id))}></span>}
                 <Content />
               </section>
             );
           })}
         </div>
       </main>
+      <script is:inline>
+        // Put each section's title icon inside its heading (before any paint of the content).
+        document.querySelectorAll('.has-title-icon > .title-icon').forEach((icon) => {
+          icon.parentElement.querySelector('h1')?.prepend(icon)
+        })
+      </script>
     </div>
     <div class="scroll-spacer" aria-hidden="true"></div>
     <dialog class="project-dialog" id="project-dialog">

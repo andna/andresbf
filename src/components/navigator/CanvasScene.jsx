@@ -364,9 +364,18 @@ export default function CanvasScene({
 
     // How fast the helix rotates (orbit angle per second; auto-spin, scroll or drag). The
     // page's glitch effect reads it so the helix only glitches while it rotates.
+    // Reported as 0 mid hero-to-scroll transition (desktop pose between hero and rest,
+    // mobile header between hero and compact): that's already the busiest stretch, and the
+    // glitch passes running at full strength on top of it dropped frames.
+    const poseT = live?.t ?? 0
+    const transitioning = isMobile
+      ? document.documentElement.dataset.mobileHeader === 'tween'
+      : poseT > 0.001 && poseT < 0.999
+    // Also flagged, so the glitch layers drop to nothing at once instead of fading out.
+    window.__helixTransition = transitioning
     const prev = motionPrevRef.current
     if (prev && delta > 0) {
-      window.__helixMotion = Math.abs(a - prev.a) / delta
+      window.__helixMotion = transitioning ? 0 : Math.abs(a - prev.a) / delta
       window.__helixMotionAt = performance.now()
     }
     motionPrevRef.current = { a }
