@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { readThemeColors } from '../../theme.js'
 import { useFrame } from '@react-three/fiber'
@@ -171,137 +171,260 @@ function tipFor(index, angle, baseRotation, radius) {
   }
 }
 
-function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, anchor = [0, 0, 0], index, baseRotation, radius, poseRef }) {
+// The helix is turning on its own (into or out of the hero pose, or a section turn; not
+// the slow idle spin). A tooltip that opens then shows at once, without its animations,
+// so they don't pile onto the turn's own per-frame work.
+const TURNING_SPEED = 1
+const helixTurning = () => !!window.__helixTransition
+  || (performance.now() - (window.__helixMotionAt ?? 0) < 120 && (window.__helixMotion ?? 0) > TURNING_SPEED)
+
+// How long a fresh tooltip's leader line takes to grow out to it, and a carried-over one
+// takes to slide to its new rug (s).
+const TIP_GROW_S = 0.2
+const TIP_SLIDE_S = 0.14
+
+// Moves the leader line's two ends in place. drei / three's setPositions and
+// computeLineDistances made new GPU buffers on every call, i.e. every frame a tooltip shows.
+const setLineEnds = (line, ax, ay, az, bx, by, bz) => {
+  const geo = line.geometry
+  const start = geo.attributes.instanceStart
+  const dist = geo.attributes.instanceDistanceStart
+  if (!start || start.data.array.length !== 6 || !dist) {
+    geo.setPositions([ax, ay, az, bx, by, bz])
+    line.computeLineDistances()
+    return
+  }
+  const p = start.data.array
+  p[0] = ax
+  p[1] = ay
+  p[2] = az
+  p[3] = bx
+  p[4] = by
+  p[5] = bz
+  start.data.needsUpdate = true
+  const d = dist.data.array
+  d[0] = 0
+  d[1] = Math.hypot(bx - ax, by - ay, bz - az)
+  dist.data.needsUpdate = true
+}
+
+// The one tooltip. It stays mounted (one HTML root, one leader line and dot, made once)
+// and follows whichever rug is hovered: mounting one per hover cost a new React root and
+// new GPU buffers every time, often mid-turn. `rugsRef` holds each rug's group and leader
+// line anchor (IndividualHelix fills it in); `idx` is the rug to show it on, or -1.
+const tipLinePoints = [[0, 0, 0], [0, 0, 0]]
+const tipHtmlStyle = { pointerEvents: 'none' }
+// A fixed z-index: a range made drei rewrite it every frame as the rug turned.
+const tipZRange = [10, 10]
+// Where the (empty) HTML box sits while hidden. Constant, so drei writes it once, not
+// every frame the helix turns.
+const tipHiddenAt = [-1e5, -1e5]
+const tipScreen = new THREE.Vector3()
+let tipSessions = 0
+
+export function RugTip({ idx, title, kicker, color, bg, rugsRef, baseRotation, radius, poseRef }) {
   const groupRef = useRef()
   const lineRef = useRef()
   // The box is HTML over the canvas (crisp text, its own light CRT styling in global.css);
-  // its size in this group's units is measured each frame so the leader line meets its edge.
-  const boxRef = useRef()
-  const boxSize = useRef({ w: (kicker ? 0.22 : 0.16) * 4, h: kicker ? 0.22 : 0.16 })
-  const worldScale = useRef(new THREE.Vector3())
+  // its size in this group's units is worked out each frame so the leader line meets its
+  // edge. Its CSS px size comes from a ResizeObserver: reading offsetWidth here forced a
+  // full page layout every frame (the hero transition resizes the content every frame).
+  const boxRef = useRef(null)
+  const boxSize = useRef({ w: 0.88, h: 0.22 })
+  const boxPx = useRef({ w: 0, h: 0 })
+  const boxObserver = useRef(null)
+  const observed = useRef(null)
   const boxGroupRef = useRef()
-  const right = useRef(new THREE.Vector3())
-  const up = useRef(new THREE.Vector3())
-  const inv = useRef(new THREE.Matrix4())
-  const toAnchor = useRef(new THREE.Vector3())
-  const end = useRef(new THREE.Vector3())
-  const grown = useRef(new THREE.Vector3())
-  const fromLocal = useRef(new THREE.Vector3())
-  const fromWorld = useRef(new THREE.Vector3())
-  const center = useRef(new THREE.Vector3())
-  const tipVec = useRef(new THREE.Vector3())
-  const started = useRef(0)
-  // The kicker of the tooltip this one replaces ("Portfolio" stays put between portfolio rugs).
-  const prevKicker = useRef(null)
-  const slide = useRef(false)
-  const placed = useRef(false)
+  const dotRef = useRef()
   const dotMatRef = useRef()
   const dotRingRef = useRef()
-  const rugNormal = useRef(new THREE.Vector3())
-  const rugPos = useRef(new THREE.Vector3())
-  const rugView = useRef(new THREE.Vector3())
-  const tip = [0, tipY, tipZ]
+  const v = useMemo(() => ({
+    worldScale: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    up: new THREE.Vector3(),
+    inv: new THREE.Matrix4(),
+    toAnchor: new THREE.Vector3(),
+    end: new THREE.Vector3(),
+    grown: new THREE.Vector3(),
+    fromLocal: new THREE.Vector3(),
+    center: new THREE.Vector3(),
+    tip: new THREE.Vector3(),
+    rugNormal: new THREE.Vector3(),
+    rugPos: new THREE.Vector3(),
+    rugView: new THREE.Vector3(),
+  }), [])
+  // The current showing: which rug, when it started, how it appears, and where the tooltip
+  // last was (in world space) so the next rug's can slide over from there.
+  const run = useRef({
+    idx: -1,
+    session: '',
+    started: 0,
+    // Opened while the helix turns: no power-on, text glitch, line growth or slide.
+    instant: false,
+    slideFrom: false,
+    slide: false,
+    placed: false,
+    hasPos: false,
+    world: new THREE.Vector3(),
+    slot: -1,
+    kicker: null,
+    // The kicker of the tooltip this one replaces ("Portfolio" stays put between portfolio rugs).
+    prevKicker: null,
+  })
+  const showing = useRef(false)
+  showing.current = idx >= 0
+  // Each showing gets its own box (keyed by this), so its CSS animations start over even
+  // when the same rug is hovered again.
+  const session = useMemo(() => ++tipSessions, [idx])
+  const placeBox = useCallback((el, camera, size) => {
+    if (!showing.current) return tipHiddenAt
+    tipScreen.setFromMatrixPosition(el.matrixWorld).project(camera)
+    return [(tipScreen.x + 1) * size.width / 2, (1 - tipScreen.y) * size.height / 2]
+  }, [])
 
+  // A new rug: the tooltip opens fresh if none showed, else it slides over from the last
+  // one (decided on its first frame: not between F2 and C2, slots 4 and 5).
   useLayoutEffect(() => {
-    const carry = tipCarryRef.current
-    const fromSlot = carry.slot
-    prevKicker.current = carry.kicker ?? null
-    const f2c2 = (fromSlot === 4 && slot === 5) || (fromSlot === 5 && slot === 4)
-    if (carry.justClosed && !f2c2) {
-      slide.current = true
-      fromWorld.current.copy(carry.world)
+    const r = run.current
+    const from = r.idx
+    r.idx = idx
+    r.session = String(session)
+    // An old box still up (drei's HTML root swaps it a moment later): hide it now.
+    const old = boxRef.current
+    if (old && old.dataset.session !== r.session) old.className = 'rug-tip'
+    if (idx < 0) {
+      r.hasPos = false
+      if (groupRef.current) groupRef.current.visible = false
+      return
     }
-    carry.justClosed = false
-    return () => {
-      if (carry.hasPos) carry.justClosed = true
+    r.started = 0
+    r.placed = false
+    r.prevKicker = r.kicker
+    r.slideFrom = from >= 0 && r.hasPos
+    // Onto the rug now, so the dot (a billboard) faces the camera from the first frame.
+    const rug = rugsRef.current[idx]?.group
+    const group = groupRef.current
+    if (rug && group) {
+      group.position.copy(rug.position)
+      group.quaternion.copy(rug.quaternion)
+      group.scale.copy(rug.scale)
     }
-  }, [tipCarryRef])
+  }, [idx, session, rugsRef])
+
+  useEffect(() => () => boxObserver.current?.disconnect(), [])
 
   useFrame(({ camera, clock }) => {
     const group = groupRef.current
     const line = lineRef.current
-    if (!group || !line?.geometry) return
-    if (!started.current) started.current = clock.elapsedTime
-    const elapsed = clock.elapsedTime - started.current
-    const grow = !slide.current
-    const u = Math.min(1, elapsed / 0.32)
+    const r = run.current
+    const entry = r.idx >= 0 ? rugsRef.current[r.idx] : null
+    const rug = entry?.group
+    if (!group || !line?.geometry || !rug || rug.parent !== group.parent) {
+      if (group?.visible) group.visible = false
+      return
+    }
+    const anchor = entry.anchor
+    // Sits exactly where the rug does (they share a parent), so everything below works in
+    // the rug's own space.
+    group.position.copy(rug.position)
+    group.quaternion.copy(rug.quaternion)
+    group.scale.copy(rug.scale)
+    group.visible = true
+    const liveAngle = poseRef?.current?.orbitAngle
+    const live = tipFor(r.idx, typeof liveAngle === 'number' ? liveAngle : 0, baseRotation, radius)
+    if (!r.started) {
+      r.started = clock.elapsedTime
+      r.instant = helixTurning()
+      const f2c2 = (r.slot === 4 && live.slot === 5) || (r.slot === 5 && live.slot === 4)
+      r.slide = r.slideFrom && !f2c2
+    }
+    const elapsed = clock.elapsedTime - r.started
+    const grow = !r.slide
+    const u = r.instant ? 1 : Math.min(1, elapsed / TIP_GROW_S)
     const t = 1 - (1 - u) ** 3
-    const box = boxRef.current
+    const box = boxRef.current?.dataset.session === r.session ? boxRef.current : null
     if (box && !box.dataset.shown) {
-      // Revealed one frame late: on its first frame the HTML can still sit at the rug's
-      // center (before the position below reaches it), which flashed the box far from its
+      // Revealed one frame late: on its first frame the HTML can still sit where it last
+      // was (before the position below reaches it), which flashed the box far from its
       // spot. Fresh tooltips power on like a CRT; one carried over from a neighbour slides.
       if (box.dataset.placed) {
         box.dataset.shown = '1'
-        box.classList.add(grow ? 'is-new' : 'is-slid')
-        if (!grow && kicker && kicker === prevKicker.current) box.classList.add('same-kicker')
+        box.classList.add(r.instant ? 'is-still' : grow ? 'is-new' : 'is-slid')
+        if (!r.instant && !grow && kicker && kicker === r.prevKicker) box.classList.add('same-kicker')
       } else {
         box.dataset.placed = '1'
       }
     }
     group.updateWorldMatrix(true, false)
-    if (slide.current && !placed.current) {
-      fromLocal.current.copy(fromWorld.current)
-      group.worldToLocal(fromLocal.current)
-      placed.current = true
+    if (r.slide && !r.placed) {
+      v.fromLocal.copy(r.world)
+      group.worldToLocal(v.fromLocal)
+      r.placed = true
     }
-    const liveAngle = poseRef?.current?.orbitAngle
-    const live = typeof liveAngle === 'number' ? tipFor(index, liveAngle, baseRotation, radius) : null
-    const liveSlot = live ? live.slot : slot
-    tipVec.current.set(0, live ? live.tipY : tip[1], live ? live.tipZ : tip[2])
-    const slideU = Math.min(1, elapsed / 0.2)
+    v.tip.set(0, live.tipY, live.tipZ)
+    const slideU = r.instant ? 1 : Math.min(1, elapsed / TIP_SLIDE_S)
     const slideT = 1 - (1 - slideU) ** 3
-    if (slide.current) center.current.lerpVectors(fromLocal.current, tipVec.current, slideT)
-    else center.current.copy(tipVec.current)
-    if (boxGroupRef.current) boxGroupRef.current.position.copy(center.current)
-    inv.current.copy(group.matrixWorld).invert()
-    right.current.set(1, 0, 0).applyQuaternion(camera.quaternion).transformDirection(inv.current)
-    up.current.set(0, 1, 0).applyQuaternion(camera.quaternion).transformDirection(inv.current)
-    toAnchor.current.set(anchor[0] - center.current.x, anchor[1] - center.current.y, anchor[2] - center.current.z)
-    const dx = toAnchor.current.dot(right.current)
-    const dy = toAnchor.current.dot(up.current)
+    const center = v.center
+    if (r.slide) center.lerpVectors(v.fromLocal, v.tip, slideT)
+    else center.copy(v.tip)
+    if (boxGroupRef.current) boxGroupRef.current.position.copy(center)
+    if (dotRef.current) dotRef.current.position.set(anchor[0], anchor[1], anchor[2])
+    v.inv.copy(group.matrixWorld).invert()
+    v.right.set(1, 0, 0).applyQuaternion(camera.quaternion).transformDirection(v.inv)
+    v.up.set(0, 1, 0).applyQuaternion(camera.quaternion).transformDirection(v.inv)
+    v.toAnchor.set(anchor[0] - center.x, anchor[1] - center.y, anchor[2] - center.z)
+    const dx = v.toAnchor.dot(v.right)
+    const dy = v.toAnchor.dot(v.up)
     const ax = Math.abs(dx)
     const ay = Math.abs(dy)
-    if (box?.offsetWidth) {
-      group.getWorldScale(worldScale.current)
-      const perPx = 1 / ((camera.zoom || 1) * (worldScale.current.x || 1))
-      boxSize.current.w = box.offsetWidth * perPx
-      boxSize.current.h = box.offsetHeight * perPx
+    if (box && observed.current !== box) {
+      if (!boxObserver.current) {
+        boxObserver.current = new ResizeObserver((entries) => {
+          const size = entries[entries.length - 1].borderBoxSize?.[0]
+          const el = entries[entries.length - 1].target
+          boxPx.current.w = size ? size.inlineSize : el.offsetWidth
+          boxPx.current.h = size ? size.blockSize : el.offsetHeight
+        })
+      }
+      if (observed.current) boxObserver.current.unobserve(observed.current)
+      boxObserver.current.observe(box)
+      observed.current = box
+    }
+    if (boxPx.current.w) {
+      group.getWorldScale(v.worldScale)
+      const perPx = 1 / ((camera.zoom || 1) * (v.worldScale.x || 1))
+      boxSize.current.w = boxPx.current.w * perPx
+      boxSize.current.h = boxPx.current.h * perPx
     }
     const { w: boxW, h: boxH } = boxSize.current
     const s = Math.min(ax > 1e-5 ? (boxW / 2) / ax : Infinity, ay > 1e-5 ? (boxH / 2) / ay : Infinity)
-    end.current.copy(center.current)
-    if (Number.isFinite(s)) end.current.addScaledVector(right.current, dx * s).addScaledVector(up.current, dy * s)
-    grown.current.set(anchor[0], anchor[1], anchor[2]).lerp(end.current, t)
-    line.geometry.setPositions([anchor[0], anchor[1], anchor[2], grown.current.x, grown.current.y, grown.current.z])
-    line.computeLineDistances()
+    v.end.copy(center)
+    if (Number.isFinite(s)) v.end.addScaledVector(v.right, dx * s).addScaledVector(v.up, dy * s)
+    v.grown.set(anchor[0], anchor[1], anchor[2]).lerp(v.end, t)
+    setLineEnds(line, anchor[0], anchor[1], anchor[2], v.grown.x, v.grown.y, v.grown.z)
     if (line.material) line.material.dashOffset = -clock.elapsedTime * 0.09
-    const carry = tipCarryRef.current
-    carry.world.copy(center.current)
-    group.localToWorld(carry.world)
-    carry.hasPos = true
-    carry.slot = liveSlot
-    carry.kicker = kicker ?? null
-    const rug = group.parent
-    if (rug) {
-      rug.getWorldPosition(rugPos.current)
-      rugView.current.copy(camera.position).sub(rugPos.current).normalize()
-      rugNormal.current.set(0, 0, 1).transformDirection(rug.matrixWorld)
-      const close = rugNormal.current.dot(rugView.current) > 0
-      const fill = close ? color : bg
-      const stroke = close ? bg : color
-      if (dotMatRef.current) dotMatRef.current.color.set(fill)
-      if (dotRingRef.current) dotRingRef.current.color.set(stroke)
-      if (line.material) line.material.depthTest = close
-      line.renderOrder = close ? 0 : 7
-    }
+    r.world.copy(center)
+    group.localToWorld(r.world)
+    r.hasPos = true
+    r.slot = live.slot
+    r.kicker = kicker ?? null
+    rug.getWorldPosition(v.rugPos)
+    v.rugView.copy(camera.position).sub(v.rugPos).normalize()
+    v.rugNormal.set(0, 0, 1).transformDirection(rug.matrixWorld)
+    const close = v.rugNormal.dot(v.rugView) > 0
+    const fill = close ? color : bg
+    const stroke = close ? bg : color
+    if (dotMatRef.current) dotMatRef.current.color.set(fill)
+    if (dotRingRef.current) dotRingRef.current.color.set(stroke)
+    if (line.material) line.material.depthTest = close
+    line.renderOrder = close ? 0 : 7
   })
 
   return (
-    <group ref={groupRef} raycast={() => null}>
+    <group ref={groupRef} visible={false} raycast={() => null}>
       <Line
         ref={lineRef}
-        points={[anchor, tip]}
+        points={tipLinePoints}
         color={color}
         dashed
         dashSize={0.04}
@@ -311,34 +434,35 @@ function RugTip({ title, kicker, color, bg, tipY, tipZ, slot, tipCarryRef, ancho
         depthTest
         depthWrite={false}
         raycast={() => null}
+        // Its ends move in place each frame (setLineEnds), so its bounds go stale.
+        frustumCulled={false}
       />
-      {/* Shader programs for these stay alive via TipWarmup, so hovering doesn't recompile them. */}
-      <Billboard position={anchor}>
+      <Billboard ref={dotRef}>
         <mesh raycast={() => null} renderOrder={8}>
           <circleGeometry args={[0.016, 28]} />
-          <meshBasicMaterial ref={dotMatRef} dispose={null} color={color} transparent opacity={0.5} side={THREE.DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial ref={dotMatRef} color={color} transparent opacity={0.5} side={THREE.DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
         </mesh>
         <mesh raycast={() => null} renderOrder={9}>
           <ringGeometry args={[0.016, 0.021, 28]} />
-          <meshBasicMaterial ref={dotRingRef} dispose={null} color={bg} transparent opacity={0.5} side={THREE.DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial ref={dotRingRef} color={bg} transparent opacity={0.5} side={THREE.DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
         </mesh>
       </Billboard>
       <group ref={boxGroupRef}>
-        <Html center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-          <div ref={boxRef} className="rug-tip" style={{ '--tip-color': color, '--tip-bg': bg }}>
-            <span className="rug-tip-title">{title}</span>
-            {kicker && <span className="rug-tip-kicker">{kicker}</span>}
-          </div>
+        <Html center zIndexRange={tipZRange} style={tipHtmlStyle} calculatePosition={placeBox}>
+          {idx >= 0 && (
+            <div key={session} ref={boxRef} data-session={session} className="rug-tip" style={{ '--tip-color': color, '--tip-bg': bg }}>
+              <span className="rug-tip-title">{title}</span>
+              {kicker && <span className="rug-tip-kicker">{kicker}</span>}
+            </div>
+          )}
         </Html>
       </group>
     </group>
   )
 }
 
-// Invisible, always-mounted copies of the tooltip's materials. three.js frees a shader
-// program once no live material uses it, so without these the tooltip's shaders were
-// recompiled (a visible freeze) every time a tooltip appeared after the last one closed.
-// Mounting them up front also moves the first compile to page load instead of first hover.
+// Invisible, always-mounted copies of the tooltip's materials, so their shaders compile at
+// page load instead of on the first hover (the tooltip itself stays hidden until then).
 const warmPoints = [[0, 0, 0], [0, 0, 0]]
 export function TipWarmup() {
   return (
@@ -380,8 +504,7 @@ export default function IndividualHelix({
   setSelectedIndex,
   hoveredPlaneIdx,
   setHoveredPlaneIdx,
-  showTips,
-  tipCarryRef,
+  rugsRef,
   showLabel,
   title,
   kicker,
@@ -397,8 +520,6 @@ export default function IndividualHelix({
   const z = radius * Math.cos(planeRotation)
   const isSel = selectedIndex === index
   const isHover = hoveredPlaneIdx === index
-  const frontAngle = poseRef?.current?.orbitAngle ?? selectedIndex * baseRotation
-  const { slot, tipY, tipZ } = tipFor(index, frontAngle, baseRotation, radius)
   const [colors, setColors] = useState(() => ({
     accent: '#1a5564',
     bg: '#ebebe5',
@@ -415,6 +536,16 @@ export default function IndividualHelix({
     const n = corners.length
     return corners.reduce((sum, p) => [sum[0] + p[0] / n, sum[1] + p[1] / n, sum[2] + p[2] / n], [0, 0, 0])
   }, [blank, corners])
+  // For the one shared tooltip (RugTip, rendered by Helix): this rug and where its leader
+  // line starts.
+  useLayoutEffect(() => {
+    if (!rugsRef) return undefined
+    const entry = { group: groupRef.current, anchor: tipAnchor }
+    rugsRef.current[index] = entry
+    return () => {
+      if (rugsRef.current[index] === entry) rugsRef.current[index] = null
+    }
+  }, [rugsRef, index, tipAnchor])
   const faceGeom = useMemo(() => {
     if (!blank || corners.length < 3) return skewedPlaneGeometry
     const ordered = ringOrder(corners).slice(0, 3)
@@ -675,9 +806,6 @@ export default function IndividualHelix({
           toneMapped={false}
           raycast={() => null}
         />
-      )}
-      {isHover && showTips && title && !mutePointer && (
-        <RugTip title={title} kicker={kicker} color={colors.accent} bg={colors.bg} tipY={tipY} tipZ={tipZ} slot={slot} tipCarryRef={tipCarryRef} anchor={tipAnchor} index={index} baseRotation={baseRotation} radius={radius} poseRef={poseRef} />
       )}
       {!isMobile && corners.map((pt, i) => (
         <group key={i} position={pt} raycast={() => null}>

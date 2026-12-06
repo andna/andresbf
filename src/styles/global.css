@@ -861,16 +861,17 @@ body {
   letter-spacing: 0.02em;
 }
 
-/* Hidden until RugTip picks how it appears (first frame). */
-.rug-tip:not(.is-new, .is-slid) {
+/* Hidden until RugTip picks how it appears (first frame). is-still: it opened while the
+   helix was turning, so it just shows, no animation. */
+.rug-tip:not(.is-new, .is-slid, .is-still) {
   opacity: 0;
 }
 
-/* Power-on: a bright line that jumps open in steps (no easing, so it reads as a failing
-   tube), then the text glitches in. Starts almost at once: the delay holds the first
-   state (a thin bright line), so a long one read as a stall. */
+/* Power-on: a thin line that jumps open in steps (no easing, so it reads as a failing
+   tube), then the text glitches in. Short (a new tooltip is done in ~0.4s), transform
+   only, so the browser runs it off the main thread. */
 .rug-tip.is-new {
-  animation: rug-tip-on 0.36s 0.06s steps(1, end) both;
+  animation: rug-tip-on 0.24s 0.03s steps(1, end) both;
 }
 
 /* The text glitches in on a fresh tooltip, and again when a tooltip slides over to a
@@ -878,11 +879,11 @@ body {
 .rug-tip.is-new > span,
 .rug-tip.is-slid > span {
   display: block;
-  animation: rug-tip-text 0.34s steps(1, end) both;
+  animation: rug-tip-text 0.24s steps(1, end) both;
 }
 
 .rug-tip.is-new > span {
-  animation-delay: 0.3s;
+  animation-delay: 0.18s;
 }
 
 /* Sliding between two portfolio rugs: only the title changes, so "Portfolio" stays still. */
@@ -890,21 +891,19 @@ body {
   animation: none;
 }
 
-/* Few states on purpose (about 11 per second): a low frame-rate signal, not smooth motion. */
+/* Few states on purpose (3 in 0.24s, ~12 a second): a low frame-rate signal, not smooth
+   motion. */
 @keyframes rug-tip-on {
-  /* Brightness stays low so the box reads as the accent color, not a white flash. */
-  0% { transform: translateX(-6px) scale(1.25, 0.04); filter: brightness(1.25); }
-  25% { transform: translateX(5px) scale(1, 0.4); filter: brightness(1.15); }
-  50% { transform: translateX(-3px) scale(1, 1.1); filter: brightness(1.1); }
-  75% { transform: translateX(1px) scale(1, 0.9); filter: brightness(1.05); }
-  100% { transform: none; filter: none; }
+  0% { transform: translateX(-6px) scale(1.25, 0.04); }
+  33% { transform: translateX(4px) scale(1, 0.45); }
+  66% { transform: translateX(-2px) scale(1, 1.08); }
+  100% { transform: none; }
 }
 
 @keyframes rug-tip-text {
   0% { opacity: 1; transform: translateX(-4px); clip-path: inset(0 0 55% 0); text-shadow: -3px 0 rgb(255 40 120 / 0.8), 3px 0 rgb(40 140 255 / 0.8); }
-  25% { opacity: 0.25; transform: translateX(3px); clip-path: inset(40% 0 0 0); text-shadow: 2px 0 rgb(255 40 120 / 0.7), -2px 0 rgb(40 140 255 / 0.7); }
-  50% { opacity: 1; transform: translateX(-2px); clip-path: inset(25% 0 30% 0); text-shadow: -2px 0 rgb(255 40 120 / 0.6), 2px 0 rgb(40 140 255 / 0.6); }
-  75% { opacity: 0.6; transform: translateX(1px); clip-path: none; }
+  33% { opacity: 0.3; transform: translateX(3px); clip-path: inset(40% 0 0 0); text-shadow: 2px 0 rgb(255 40 120 / 0.7), -2px 0 rgb(40 140 255 / 0.7); }
+  66% { opacity: 1; transform: translateX(-1px); clip-path: inset(20% 0 25% 0); text-shadow: -2px 0 rgb(255 40 120 / 0.6), 2px 0 rgb(40 140 255 / 0.6); }
   100% { opacity: 1; transform: none; clip-path: none; }
 }
 

@@ -1,6 +1,6 @@
-import IndividualHelix, { TipWarmup } from './IndividualHelix.jsx'
+import IndividualHelix, { RugTip, TipWarmup } from './IndividualHelix.jsx'
 import HelixGizmo from './HelixGizmo.jsx'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { readThemeColors } from '../../theme.js'
 import { Line } from '@react-three/drei'
@@ -82,6 +82,7 @@ export default function Helix({
   const [themeSecondary, setThemeSecondary] = useState(() => readThemeColors().secondary)
   const secondary = secondaryColor || themeSecondary
   const [accent, setAccent] = useState(() => readThemeColors().accent)
+  const [bg, setBg] = useState(() => readThemeColors().bg)
 
   const localCorners = useMemo(() => {
     const pos = skewedPlaneGeometry.attributes.position
@@ -187,20 +188,19 @@ export default function Helix({
 
   const contactsRef = useRef([...contactClose, ...contactFar])
   contactsRef.current = [...contactClose, ...contactFar]
-  const tipCarryRef = useRef({ justClosed: false, world: new THREE.Vector3() })
-
-  useLayoutEffect(() => {
-    if (hoveredPlaneIdx < 0 || !showTips) {
-      tipCarryRef.current.justClosed = false
-      tipCarryRef.current.hasPos = false
-    }
-  }, [hoveredPlaneIdx, showTips])
+  // Each rug's group and tooltip anchor, for the one shared tooltip.
+  const rugsRef = useRef([])
+  const tipSection = sections[hoveredPlaneIdx]
+  // No tooltip on a selected end cap (its pointer is muted, see IndividualHelix).
+  const tipIdx = showTips && tipSection?.title
+    && !(hoveredPlaneIdx === selectedIndex && tipSection.blank && !isMobile) ? hoveredPlaneIdx : -1
 
   useEffect(() => {
     const sync = () => {
       const colors = readThemeColors()
       setThemeSecondary(colors.secondary)
       setAccent(colors.accent)
+      setBg(colors.bg)
     }
     sync()
     const observer = new MutationObserver(sync)
@@ -292,8 +292,7 @@ export default function Helix({
             setSelectedIndex={setSelectedIndex}
             hoveredPlaneIdx={hoveredPlaneIdx}
             setHoveredPlaneIdx={setHoveredPlaneIdx}
-            showTips={showTips}
-            tipCarryRef={tipCarryRef}
+            rugsRef={rugsRef}
             planeRotation={planeRotation}
             baseRotation={baseRotation}
             label={section.label}
@@ -310,6 +309,17 @@ export default function Helix({
           />
         )
       })}
+      <RugTip
+        idx={tipIdx}
+        title={tipSection?.title}
+        kicker={tipSection?.kicker}
+        color={accent}
+        bg={bg}
+        rugsRef={rugsRef}
+        baseRotation={baseRotation}
+        radius={radius}
+        poseRef={poseRef}
+      />
     </>
   )
 }

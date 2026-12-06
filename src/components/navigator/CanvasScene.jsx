@@ -376,7 +376,7 @@ export default function CanvasScene({
     // Idle looping (auto-spin, nothing scrolling or dragging it): the CRT pass glitches now
     // and then while it does.
     window.__helixIdle = spinning && !transitioning
-    // Upright: the desktop pose has finished the hero rotation (the trail only runs then).
+    // Upright: the desktop pose has finished the hero rotation (the glitch only runs then).
     window.__helixUpright = !isMobile && poseT >= 0.999
     const prev = motionPrevRef.current
     if (prev && delta > 0) {
