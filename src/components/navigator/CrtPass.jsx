@@ -8,7 +8,8 @@ import * as THREE from 'three'
 //
 // - Glitch: the picture fails to lock for a moment (a few bands of rows jump sideways
 //   across the helix axis in choppy steps, ~11 a second). It fires when a real turn comes
-//   to rest, and now and then while the helix idles (auto-spin). Only while the page isn't
+//   to rest, and now and then while the helix idles (auto-spin). Only once the helix is
+//   upright (never in the hero pose or the transition) and while the page isn't
 //   scrolling: a wheel / touch move or a scroll cuts it off at once.
 //   window.__helixGlitch carries its strength (0 when none) so GlitchFx can widen the
 //   helix's R / B split in step with it.
@@ -279,10 +280,12 @@ export default function CrtPass({ pivotRef }) {
       r.trailing = false
     }
 
-    // Glitch: never while the page scrolls (cut off at once), and armed by real turns.
+    // Glitch: only upright (the hero rotation has finished, never in the hero pose or the
+    // transition either way), never while the page scrolls (cut off at once), and armed by
+    // real turns.
     const scrolling = now - r.scrolledAt < SCROLL_QUIET_MS
     if (speed > TURN_SPEED || window.__helixTransition) r.turning = true
-    if (scrolling) {
+    if (scrolling || !window.__helixUpright) {
       r.glitchStart = 0
       r.nextIdleGlitch = 0
       window.__helixGlitch = 0
