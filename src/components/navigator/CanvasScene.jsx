@@ -373,6 +373,11 @@ export default function CanvasScene({
       : poseT > 0.001 && poseT < 0.999
     // Also flagged, so the glitch layers drop to nothing at once instead of fading out.
     window.__helixTransition = transitioning
+    // Idle looping (auto-spin, nothing scrolling or dragging it): the CRT pass glitches now
+    // and then while it does.
+    window.__helixIdle = spinning && !transitioning
+    // Upright: the desktop pose has finished the hero rotation (the trail only runs then).
+    window.__helixUpright = !isMobile && poseT >= 0.999
     const prev = motionPrevRef.current
     if (prev && delta > 0) {
       window.__helixMotion = transitioning ? 0 : Math.abs(a - prev.a) / delta

@@ -4,12 +4,11 @@
 // - Always: each object's alpha is dithered to a few levels with a Bayer pattern (the
 //   helix rugs and antialiased edges break into dots), scanlines are cut into it, and R
 //   and B are split sideways.
-// - Nothing runs while the helix turns. When it comes to rest after a real turn,
-//   navigator/CrtPass.jsx makes it fail to lock for a moment (bands of rows jump), and in
-//   step with that (window.__helixGlitch) the helix's R / B split widens here and the
-//   section titles on screen glitch too.
-// Add ?fx=0 to the URL to turn it off, ?fx=still for the still look without the lock-in
-// glitch. Reduced motion keeps the still look only.
+// - Nothing runs while scrolling turns the helix. Only while it idles (auto-spin),
+//   navigator/CrtPass.jsx makes it fail to lock now and then (bands of rows jump), and in
+//   step with that (window.__helixGlitch) the helix's R / B split widens here.
+// Add ?fx=0 to the URL to turn it off, ?fx=still for the still look without the glitch.
+// Reduced motion keeps the still look only.
 ---
 
 <svg class="fx-defs" width="0" height="0" aria-hidden="true" focusable="false">
@@ -78,12 +77,6 @@
 
   /* Section titles on screen glitch along with the helix's lock-in (the same choppy
      glitch as the helix tooltip's text, keyframes in global.css). */
-  /* No fill mode: when it ends the title is back to its own styles. Holding the last frame
-     (with a clip-path animated under the SVG filter) left titles unpainted in some browsers. */
-  html.fx-on .content h1.fx-arrive {
-    animation: rug-tip-text 0.34s steps(1, end);
-  }
-
   /* Mobile: some mobile browsers don't render the SVG filter (the helix lost its
      scanlines; titles showed and then dropped). So on mobile everything gets a plain-CSS
      version of the still look instead: an R / B fringe (drop-shadows, text-shadow on
@@ -95,8 +88,7 @@
       --fx-fringe: drop-shadow(-1.5px 0 rgb(255 40 120 / 0.55)) drop-shadow(1.5px 0 rgb(40 140 255 / 0.55));
     }
 
-    html.fx-on .content h1,
-    html.fx-on .content h1.fx-arrive {
+    html.fx-on .content h1 {
       filter: none;
       animation: none;
       text-shadow: -1.5px 0 rgb(255 40 120 / 0.55), 1.5px 0 rgb(40 140 255 / 0.55);
@@ -183,10 +175,9 @@
     splitR.setAttribute('dx', '-4')
     splitB.setAttribute('dx', '4')
 
-    // Follows the helix's lock-in glitch (CrtPass publishes its strength as
+    // Follows the helix's idle glitch (CrtPass publishes its strength as
     // window.__helixGlitch): while it runs, the helix gets the wider split (one filter swap
-    // at the start, one at the end), and as it starts, the section titles on screen glitch
-    // too. Nothing else runs per frame.
+    // at the start, one at the end). Nothing else runs per frame.
     let canvas: Element | null = null
     let glitching = false
 
@@ -197,18 +188,6 @@
       glitching = now
       if (!canvas?.isConnected) canvas = document.querySelector('.stage-helix canvas')
       canvas?.classList.toggle('fx-bleeding', now)
-      // Titles only glitch on desktop; mobile leaves them alone.
-      if (!now || matchMedia('(orientation: portrait)').matches) return
-      for (const title of document.querySelectorAll('.content h1')) {
-        const r = title.getBoundingClientRect()
-        if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue
-        title.classList.remove('fx-arrive')
-        // Restart the animation even if the class was just there.
-        void (title as HTMLElement).offsetWidth
-        title.classList.add('fx-arrive')
-        // Drop the class when it's done, so nothing from the glitch stays on the title.
-        title.addEventListener('animationend', () => title.classList.remove('fx-arrive'), { once: true })
-      }
     }
     requestAnimationFrame(tick)
   }
